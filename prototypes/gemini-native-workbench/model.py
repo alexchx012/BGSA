@@ -179,7 +179,7 @@ class AccessSubject:
     quota_used: int
     quota_total: int
     key_status: str  # "试用中" | "有效" | "已暂停" | "已撤销" | "主体已封禁"
-    server_url: str = "[https://bgsa-api.example.com](https://bgsa-api.example.com)"
+    server_url: str = "https://bgsa-api.example.com"
     client_version: str = "v0.1.0-beta"
 
 
