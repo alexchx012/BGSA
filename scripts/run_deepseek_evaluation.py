@@ -323,6 +323,7 @@ def run_scenario(client: TestClient, scenario: dict) -> dict:
         "project_version_before": before_version,
         "project_version_after": after_bom["project_version"],
         "production_set_count": after_bom["production_set_count"],
+        "components_before": before_bom["items"],
         "components": after_bom["items"],
         "quote_history_count": len(quotes["history"]),
         "blocking_fields": quotes["blocking_fields"],
@@ -582,6 +583,11 @@ def write_report(path: Path, report: dict) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the 10 live DeepSeek evaluation scenarios.")
     parser.add_argument(
+        "--run-live",
+        action="store_true",
+        help="Explicitly authorize requests to the configured DeepSeek endpoint.",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         default=ROOT / "evaluation" / "results" / "deepseek-latest.json",
@@ -592,6 +598,8 @@ def main() -> int:
         help="Retry failed scenarios in an existing report and retain prior attempts.",
     )
     arguments = parser.parse_args()
+    if not arguments.run_live:
+        parser.error("Live DeepSeek requests require the explicit --run-live flag.")
     report = run_evaluation(arguments.output, retry_failed=arguments.retry_failed)
     print(
         json.dumps(

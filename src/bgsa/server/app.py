@@ -56,6 +56,7 @@ from bgsa.server.bom import (
     normalized_component_patch,
 )
 from bgsa.server.quotes import (
+    BLOCKING_FIELDS,
     DEFAULT_RULE_VERSION,
     calculate_quote,
     default_quote_rules,
@@ -1464,6 +1465,31 @@ def create_app(
                 if blockers:
                     return {"blocking_fields": blockers, "amount": None}, False
                 return calculate_quote(bom), False
+
+            if name == "add_component":
+                category = arguments.get("category")
+                required_specifications = BLOCKING_FIELDS.get(category)
+                if required_specifications:
+                    proposed_item = {
+                        "category": category,
+                        "name": arguments.get("name", ""),
+                        "quantity_per_set": arguments.get("quantity_per_set", 1),
+                        "quantity_unit": arguments.get("quantity_unit", "piece"),
+                        "specifications": arguments.get("specifications", {}),
+                    }
+                    blockers = quote_blockers(
+                        {"production_set_count": 1, "items": [proposed_item]}
+                    )
+                    missing_specifications = [
+                        blocker
+                        for blocker in blockers
+                        if blocker["field"] in required_specifications
+                    ]
+                    if missing_specifications:
+                        return {
+                            "error": "required_component_specifications_missing",
+                            "blocking_fields": missing_specifications,
+                        }, False
 
             expected_version = payload.expected_version + tool_write_count
             tool_step_id = _chat_tool_step_id(step_id, tool_index)

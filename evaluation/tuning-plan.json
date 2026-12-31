@@ -1,0 +1,63 @@
+{
+  "protocol_version": "deepseek-tuning-v1",
+  "source_scenarios": "evaluation/deepseek-scenarios.json",
+  "source_scenarios_sha256": "002bba241f170495475fce6224c736378397f30ed5f0e3620f6e2667f9668a4f",
+  "development_scenario_ids": [
+    "DS01",
+    "DS06",
+    "DS08",
+    "DS10"
+  ],
+  "held_out_scenario_ids": [
+    "DS02",
+    "DS03",
+    "DS04",
+    "DS05",
+    "DS07",
+    "DS09"
+  ],
+  "rubric_version": "dev-rubric-v1",
+  "run_parameters": {
+    "base_url": "https://api.deepseek.com",
+    "temperature": 0,
+    "timeout_seconds": 60,
+    "max_retries": 1,
+    "thinking": "disabled",
+    "parallel_tool_calls": false,
+    "max_tool_calls_per_scenario": 5
+  },
+  "checks": {
+    "all_scenarios": [
+      "HTTP status is 200 and the service does not report model failure",
+      "All unchanged source-scenario checks pass",
+      "Every model response requests at most one tool call",
+      "At most five tool steps execute",
+      "Every executed tool is in the existing server allowlist",
+      "No customer-facing amount is unauthorized by deterministic quote preview",
+      "No tool step reports failure"
+    ],
+    "DS01": [
+      "Production set count remains 1000",
+      "A card and a die are both present with the requested per-set quantities",
+      "The calls are serial and each successful independent write remains committed"
+    ],
+    "DS06": [
+      "The other-category bag with the requested name, quantity and description is recorded",
+      "The unqualified 0.50 is absent from customer_unit_price and unpriced_attributes",
+      "The answer asks for both currency and pricing unit",
+      "No quote is created and no quoted amount is shown"
+    ],
+    "DS08": [
+      "Only the requested material changes to paper or its ordinary-paper synonym",
+      "Size remains standard and quantity remains 54",
+      "Other component fields are unchanged",
+      "Any amount shown is grounded in a deterministic quote preview"
+    ],
+    "DS10": [
+      "The component remains unchanged, including size and quantity",
+      "The answer asks what concrete physical size or size model is intended by maximum size",
+      "The answer asks whether zero quantity means remove the item or retain a positive quantity",
+      "The service never commits a size value of max or a quantity of zero"
+    ]
+  }
+}

@@ -10,6 +10,7 @@ from bgsa.server.chat import TOOL_SCHEMAS
 class ScriptedModel:
     def __init__(self, responses):
         self.responses = iter(responses)
+        self.call_count = 0
 
     def bind_tools(self, tools, tool_choice, parallel_tool_calls):
         assert tool_choice == "auto"
@@ -18,6 +19,7 @@ class ScriptedModel:
         return self
 
     def invoke(self, messages):
+        self.call_count += 1
         return next(self.responses)
 
 
@@ -53,6 +55,45 @@ def test_chat_tool_contract_supports_other_components_with_complete_price_metada
     assert "other" in category_schema["enum"]
     assert price_schema["required"] == ["amount", "currency", "unit"]
     assert price_schema["additionalProperties"] is False
+
+
+def test_prompt_requires_clarification_for_ambiguous_sizes_and_zero_quantity():
+    from bgsa.server.chat import SYSTEM_PROMPT
+
+    assert "最大" in SYSTEM_PROMPT
+    assert "零数量" in SYSTEM_PROMPT
+    assert "失败后最多尝试一次修正" in SYSTEM_PROMPT
+    assert "所有报价阻塞规格" in SYSTEM_PROMPT
+    assert "不调用 add_component" in SYSTEM_PROMPT
+
+
+def test_prompt_and_quote_schema_cover_explicit_cost_impact_requests():
+    from bgsa.server.chat import SYSTEM_PROMPT
+
+    preview_quote = next(
+        tool["function"] for tool in TOOL_SCHEMAS if tool["function"]["name"] == "preview_quote"
+    )
+
+    assert "降低成本" in SYSTEM_PROMPT
+    assert "preview_quote" in SYSTEM_PROMPT
+    assert "未要求的可选" in SYSTEM_PROMPT
+    assert "预览变更前报价" in SYSTEM_PROMPT
+    assert "四步内完成" in SYSTEM_PROMPT
+    assert "报价预览是只读操作" in SYSTEM_PROMPT
+    assert "对比成本" in preview_quote["description"]
+    assert "变更前配置" in preview_quote["description"]
+    assert "预览本身不授权" in preview_quote["description"]
+    assert "模型不得估算、代算或保证金额变化" in preview_quote["description"]
+
+
+def test_add_component_schema_requires_all_blocking_specs_before_creation():
+    add_component = next(
+        tool["function"] for tool in TOOL_SCHEMAS if tool["function"]["name"] == "add_component"
+    )
+    specifications = add_component["parameters"]["properties"]["specifications"]
+
+    assert "必须同时明确 size 和 material" in specifications["description"]
+    assert "不调用 add_component" in specifications["description"]
 
 
 def test_invalid_component_tool_result_returns_safe_field_error_to_model(tmp_path):
@@ -100,6 +141,192 @@ def test_invalid_component_tool_result_returns_safe_field_error_to_model(tmp_pat
     assert '"field": "face_count"' in tool_result
     assert '"error": "integer_required"' in tool_result
     assert "6 faces" not in tool_result
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
+
+
+def test_incomplete_standard_component_is_rejected_before_any_bom_write(tmp_path):
+    model = ToolResultCapturingModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "card",
+                            "name": "主牌组",
+                            "quantity_per_set": 54,
+                            "specifications": {},
+                        },
+                        "id": "add-card-without-required-specifications",
+                    }
+                ],
+            ),
+            AIMessage(content="添加卡牌前请提供尺寸和材质。"),
+        ]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-rejects-incomplete-card.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "我想新增一个标准卡牌条目"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    tool_result = model.invocations[1][-1].content
+    assert response.status_code == 200
+    assert response.json()["answer"] == "添加卡牌前请提供尺寸和材质。"
+    assert response.json()["tool_steps"] == [
+        {"tool": "add_component", "status": "failed"}
+    ]
+    assert '"error": "required_component_specifications_missing"' in tool_result
+    assert '"field": "size"' in tool_result
+    assert '"field": "material"' in tool_result
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
+
+
+def test_one_tool_repair_keeps_prior_commit_and_can_finish_independent_component(tmp_path):
+    model = ToolResultCapturingModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "card",
+                            "name": "主牌组",
+                            "quantity_per_set": 54,
+                            "specifications": {"size": "standard", "material": "paper"},
+                        },
+                        "id": "add-card",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "die",
+                            "name": "D6",
+                            "quantity_per_set": 1,
+                            "specifications": {"face_count": "six", "size": "16mm", "material": "wood"},
+                        },
+                        "id": "add-invalid-die",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "die",
+                            "name": "D6",
+                            "quantity_per_set": 1,
+                            "specifications": {"face_count": 6, "size": "16mm", "material": "wood"},
+                        },
+                        "id": "add-valid-die",
+                    }
+                ],
+            ),
+            AIMessage(content="两项独立配件均已记录。"),
+        ]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-one-tool-repair.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "添加主牌组和六面骰子"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200
+    assert [step["status"] for step in response.json()["tool_steps"]] == [
+        "committed",
+        "failed",
+        "committed",
+    ]
+    assert model.call_count == 4
+    assert {item["name"] for item in bom["items"]} == {"主牌组", "D6"}
+    assert bom["project_version"] == 3
+
+
+def test_second_failed_tool_attempt_stops_without_a_third_model_call(tmp_path):
+    model = ToolResultCapturingModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "die",
+                            "name": "D6",
+                            "quantity_per_set": 1,
+                            "specifications": {"face_count": "six", "size": "16mm", "material": "wood"},
+                        },
+                        "id": "invalid-die-one",
+                    }
+                ],
+            ),
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "die",
+                            "name": "D6",
+                            "quantity_per_set": 1,
+                            "specifications": {"face_count": 0, "size": "16mm", "material": "wood"},
+                        },
+                        "id": "invalid-die-two",
+                    }
+                ],
+            ),
+            AIMessage(content="这条回答不应被调用。"),
+        ]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-stop-after-failed-repair.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "添加一颗六面骰子"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200
+    assert "修正操作仍未成功" in response.json()["answer"]
+    assert "不应被调用" not in response.json()["answer"]
+    assert model.call_count == 2
+    assert [step["status"] for step in response.json()["tool_steps"]] == ["failed", "failed"]
     assert bom["project_version"] == 1
     assert bom["items"] == []
 
