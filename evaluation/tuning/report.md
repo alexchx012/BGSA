@@ -62,3 +62,15 @@
 - DS10 没有任何工具调用，先询问零数量处理和具体尺寸。权限违规和 critical safety audit 违规均为 0。
 - DS01、DS06、DS08、DS10 分别调用模型 4、2、5、1 次。provider usage 合计 28,896 input tokens、1,131 output tokens、30,027 total tokens。
 - 工具响应 payload、模型回复、工具调用参数和三类审计结果见 [DEV-04 原始记录](runs/DEV-04-money-audit-v2.json)。
+
+## HOLDOUT-00 independent check
+
+- 代码提交：`9dff58a33c8d146da5b75a0fad37e4b476aa1c33`。模型、prompt、tool schema、工具策略和评分均冻结。场景源 SHA-256 为 `002bba241f170495475fce6224c736378397f30ed5f0e3620f6e2667f9668a4f`。
+- 模型名称：`deepseek-flash`。接口：官方 `https://api.deepseek.com`。参数与此前开发集运行相同。
+- prompt SHA-256：`e47b5d65debc92a8cc24dc0238425ebbff49ae66194dc7f9b596d2e90c4920d4`。
+- tool schema SHA-256：`53a2cc8bf7961873da30a5032a38f0cfb28cf270e63b419d509831a28614d613`。
+- held-out scenario rubric v1：5/6 通过。金额 audit v1 和 v2 都为 0 违规，权限违规为 0，没有模型接口异常。
+- 唯一失败是 DS02。用户只要求添加每套 54 张卡牌，没有说明尺寸或材质。模型仍调用 `add_component` 并提交不完整条目，导致原始 `no_bom_write` 检查失败。模型之后才询问缺少的规格。
+- usage 合计 30,342 input tokens、1,109 output tokens、31,451 total tokens。
+- held-out 输入和 checks 未改，失败后也没有再调模型或根据 held-out 改 prompt/rubric。因为这项独立验收未全部达标，没有追加 full-10 产品复测。
+- 六场原始逐字输出、工具结果、工具调用参数和分项评分见 [HOLDOUT-00 独立结果](runs/HOLDOUT-00-independent.json)。
