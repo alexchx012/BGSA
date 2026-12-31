@@ -5,6 +5,7 @@ from qfluentwidgets import Theme, setTheme
 
 from bgsa.client.api import ApiError, BgsaApiClient
 from bgsa.client.credentials import DpapiCredentialStore
+from bgsa.client.local_state import DpapiLocalStateStore
 from bgsa.client.settings import SERVICE_URL
 from bgsa.client.window import WorkbenchWindow
 from bgsa.client.workbench import ProjectWorkspace, SubjectCredentialRequired
@@ -14,7 +15,7 @@ def main() -> None:
     application = QApplication(sys.argv)
     setTheme(Theme.LIGHT)
     api = BgsaApiClient(SERVICE_URL)
-    workspace = ProjectWorkspace(api, DpapiCredentialStore())
+    workspace = ProjectWorkspace(api, DpapiCredentialStore(), DpapiLocalStateStore())
 
     try:
         workspace.open()

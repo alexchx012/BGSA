@@ -59,11 +59,13 @@ class WorkbenchWindow(QMainWindow):
     def __init__(self, workspace: ProjectWorkspace):
         super().__init__()
         self.workspace = workspace
+        self._loading_form = False
         self.project_ids: list[str] = []
         self.setWindowTitle("BGSA 桌游配置助手 · 测试版")
         self.resize(980, 680)
         self._build_toolbar()
         self._build_pages()
+        self._connect_local_draft_signals()
         self._refresh_projects()
 
     def _build_toolbar(self) -> None:
@@ -82,13 +84,24 @@ class WorkbenchWindow(QMainWindow):
         toolbar.addWidget(self.create_button)
 
         self.access_key_button = PushButton("使用客户访问密钥")
-        self.access_key_button.clicked.connect(self._authorize_with_key)
+        self.access_key_button.clicked.connect(self._switch_subject)
         toolbar.addWidget(self.access_key_button)
+
+        self.pending_operation_button = PushButton("恢复待确认操作")
+        self.pending_operation_button.clicked.connect(self._recover_pending_operation)
+        toolbar.addWidget(self.pending_operation_button)
+
+        self.switch_subject_button = PushButton("切换访问主体")
+        self.switch_subject_button.clicked.connect(self._switch_subject)
+        toolbar.addWidget(self.switch_subject_button)
 
     def _build_pages(self) -> None:
         host = QWidget(self)
         layout = QVBoxLayout(host)
         layout.setContentsMargins(36, 30, 36, 24)
+        self.connection_status_label = QLabel()
+        self.connection_status_label.setWordWrap(True)
+        layout.addWidget(self.connection_status_label)
         self.pages = QTabWidget()
         self.pages.addTab(self._build_project_page(), "项目概览")
         self.pages.addTab(self._build_bom_page(), "配件清单与规格")
@@ -98,6 +111,29 @@ class WorkbenchWindow(QMainWindow):
         layout.addWidget(self.pages)
         self.setCentralWidget(host)
         self.statusBar().showMessage("已连接 · 测试版")
+
+    def _connect_local_draft_signals(self) -> None:
+        for widget in (
+            self.name_input,
+            self.brief_input,
+            self.chat_input,
+            self.production_set_count_input,
+            self.component_name_input,
+            self.component_quantity_input,
+            self.component_specifications_input,
+            self.component_attributes_input,
+            self.component_unit_input,
+            self.customer_price_input,
+            self.quote_unit_input,
+        ):
+            widget.textChanged.connect(self._save_local_draft)
+        for widget in (
+            self.component_category,
+            self.component_unit,
+            self.customer_price_currency,
+        ):
+            widget.currentTextChanged.connect(self._save_local_draft)
+        self.exclude_from_quote_input.toggled.connect(self._save_local_draft)
 
     def _build_project_page(self) -> QWidget:
         page = QWidget(self)
@@ -115,8 +151,11 @@ class WorkbenchWindow(QMainWindow):
         self.brief_input = TextEdit()
         self.brief_input.setPlaceholderText("记录当前已提交的需求摘要")
         self.brief_input.setMinimumHeight(220)
+        self.local_draft_label = QLabel("本机加密草稿尚未提交到服务端")
+        self.local_draft_label.setStyleSheet("color: #6b7280")
         form.addRow("项目名称", self.name_input)
         form.addRow("需求摘要", self.brief_input)
+        form.addRow("本机草稿", self.local_draft_label)
         layout.addSpacing(24)
         layout.addLayout(form)
 
@@ -354,6 +393,8 @@ class WorkbenchWindow(QMainWindow):
         return page
 
     def _refresh_projects(self) -> None:
+        previous_loading_state = self._loading_form
+        self._loading_form = True
         current_id = (
             self.workspace.current_project["project_id"]
             if self.workspace.current_project
@@ -364,15 +405,45 @@ class WorkbenchWindow(QMainWindow):
         self.project_ids.clear()
         selected_index = -1
         for index, project in enumerate(self.workspace.projects):
-            self.project_selector.addItem(project["name"])
+            label = f"{project['name']}（离线缓存）" if project.get("offline_cache") else project["name"]
+            self.project_selector.addItem(label)
             self.project_ids.append(project["project_id"])
             if project["project_id"] == current_id:
                 selected_index = index
         self.project_selector.setCurrentIndex(selected_index)
         self.project_selector.blockSignals(False)
-        self.save_button.setEnabled(self.workspace.current_project is not None)
-        self.preview_quote_button.setEnabled(self.workspace.current_project is not None)
-        self.preview_options_button.setEnabled(self.workspace.current_project is not None)
+        writable = not self.workspace.offline and self.workspace.write_block_reason is None
+        has_project = self.workspace.current_project is not None
+        self.save_button.setEnabled(has_project and writable)
+        self.preview_quote_button.setEnabled(has_project and writable)
+        self.create_button.setEnabled(writable)
+        self.add_component_button.setEnabled(writable)
+        self.save_component_button.setEnabled(writable)
+        self.remove_component_button.setEnabled(writable)
+        self.save_production_count_button.setEnabled(writable)
+        self.send_chat_button.setEnabled(writable)
+        self.undo_change_button.setEnabled(writable)
+        if self.workspace.write_block_reason == "client_api_incompatible":
+            self.connection_status_label.setText(
+                "客户端与服务端 API 版本不兼容。已保留本机内容并阻止所有写入，请获取匹配的客户端版本。"
+            )
+        elif self.workspace.offline:
+            cached_version = (
+                self.workspace.current_project.get("version", "未知")
+                if self.workspace.current_project
+                else "未知"
+            )
+            self.connection_status_label.setText(
+                f"连接不可用（{self.workspace.offline_reason}）。当前显示的是上次已知缓存版本 {cached_version}，"
+                "并非服务端最新数据。本机未提交草稿已使用当前 Windows 用户 DPAPI 加密保存。"
+            )
+        elif self.workspace.write_block_reason == "subject_session_revoked":
+            self.connection_status_label.setText(
+                "当前访问会话已失效，所有写入已暂停。请重新授权后继续。"
+            )
+        else:
+            self.connection_status_label.setText("已连接 · 测试版")
+        self.preview_options_button.setEnabled(has_project and writable)
         self.confirm_quote_button.setEnabled(False)
         self._show_bom(self.workspace.bom)
         self._show_chat()
@@ -381,8 +452,12 @@ class WorkbenchWindow(QMainWindow):
         if self.workspace.current_project:
             self._show_project(self.workspace.current_project)
         else:
+            self._loading_form = True
             self.name_input.clear()
             self.brief_input.clear()
+            self.chat_input.clear()
+            self.local_draft_label.setText("选择项目后可保存本机草稿")
+        self._loading_form = previous_loading_state
 
     def _select_project(self, index: int) -> None:
         if index < 0:
@@ -398,11 +473,17 @@ class WorkbenchWindow(QMainWindow):
         self._show_chat()
         self._refresh_changes()
         self._show_quotes()
-        self.save_button.setEnabled(True)
-        self.preview_quote_button.setEnabled(True)
-        self.preview_options_button.setEnabled(True)
+        writable = not self.workspace.offline and self.workspace.write_block_reason is None
+        self.save_button.setEnabled(writable)
+        self.preview_quote_button.setEnabled(writable)
+        self.preview_options_button.setEnabled(writable)
 
     def _create_project(self) -> None:
+        previous_project_id = (
+            self.workspace.current_project["project_id"]
+            if self.workspace.current_project is not None
+            else None
+        )
         name = self.name_input.text().strip()
         if not name:
             name = f"我的配置项目 {len(self.workspace.projects) + 1}"
@@ -411,6 +492,8 @@ class WorkbenchWindow(QMainWindow):
         except ApiError as error:
             self.statusBar().showMessage(_error_message(error))
             return
+        if previous_project_id is not None:
+            self.workspace.clear_draft(previous_project_id)
         self._refresh_projects()
         self.statusBar().showMessage("配置项目已提交到服务端")
 
@@ -423,6 +506,8 @@ class WorkbenchWindow(QMainWindow):
         ):
             return
         self._refresh_projects()
+        self._refresh_changes()
+        self._show_quotes()
 
     def _reload_bom(self) -> None:
         try:
@@ -483,6 +568,7 @@ class WorkbenchWindow(QMainWindow):
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
         self._show_quotes()
+        self.workspace.clear_draft_field("production_set_count")
 
     def _create_component(self) -> None:
         try:
@@ -499,6 +585,7 @@ class WorkbenchWindow(QMainWindow):
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
         self._show_quotes()
+        self.workspace.clear_draft_field("component")
 
     def _save_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -527,6 +614,7 @@ class WorkbenchWindow(QMainWindow):
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
         self._show_quotes()
+        self.workspace.clear_draft_field("component")
 
     def _remove_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -542,6 +630,7 @@ class WorkbenchWindow(QMainWindow):
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
         self._show_quotes()
+        self.workspace.clear_draft_field("component")
 
     def _preview_quote(self) -> None:
         self.confirm_quote_button.setEnabled(False)
@@ -840,9 +929,15 @@ class WorkbenchWindow(QMainWindow):
             detail = error.detail
             conflict_fields = detail.get("conflict_fields", [])
             field_summary = ", ".join(conflict_fields) if conflict_fields else "无重叠字段"
+            current_values = detail.get("current_values", {})
+            ordered_paths = [
+                *[field for field in conflict_fields if field in current_values],
+                *[field for field in current_values if field not in conflict_fields],
+            ]
             current_values = "; ".join(
                 f"{field} = {_display_change_value(value, True)}"
-                for field, value in detail.get("current_values", {}).items()
+                for field in ordered_paths
+                for value in [detail["current_values"][field]]
             )
             dialog = QMessageBox(self)
             dialog.setWindowTitle("项目版本已更新")
@@ -1074,7 +1169,7 @@ class WorkbenchWindow(QMainWindow):
             raise ValueError("数量必须为正整数")
         return number
 
-    def _authorize_with_key(self) -> None:
+    def _authorize_with_key(self, draft_decision: str | None = None) -> None:
         access_key, accepted = QInputDialog.getText(
             self,
             "使用客户访问密钥",
@@ -1083,17 +1178,160 @@ class WorkbenchWindow(QMainWindow):
         )
         if not accepted or not access_key.strip():
             return
+        previous_subject_id = (
+            self.workspace.subject["subject_id"] if self.workspace.subject else None
+        )
         try:
             self.workspace.authorize_with_key(access_key.strip())
         except ApiError as error:
             self.statusBar().showMessage(_error_message(error))
             return
+        if draft_decision == "discard" and previous_subject_id is not None:
+            previous_state = self.workspace.local_state_store.load_subject(previous_subject_id)
+            previous_state["drafts"] = {}
+            self.workspace.local_state_store.save_subject(previous_subject_id, previous_state)
+            if self.workspace.subject["subject_id"] == previous_subject_id:
+                self.workspace.local_state["drafts"] = {}
         self._refresh_projects()
         self.statusBar().showMessage("客户访问密钥已兑换，访问会话已安全保存")
 
+    def _switch_subject(self) -> None:
+        decision = "save"
+        if self.workspace.subject is not None and self.workspace.current_project is not None:
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("切换访问主体")
+            dialog.setText("切换后会清除当前界面和内存中的项目数据。如何处理本机草稿？")
+            save_button = dialog.addButton("保留加密草稿", QMessageBox.ButtonRole.AcceptRole)
+            discard_button = dialog.addButton(
+                "丢弃草稿", QMessageBox.ButtonRole.DestructiveRole
+            )
+            cancel_button = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            dialog.exec()
+            selected = dialog.clickedButton()
+            if selected == cancel_button:
+                return
+            if selected == save_button:
+                self._save_local_draft()
+            elif selected == discard_button:
+                decision = "discard"
+
+        self._authorize_with_key(decision)
+
+    def _save_local_draft(self) -> None:
+        if self._loading_form or self.workspace.current_project is None:
+            return
+        project_id = self.workspace.current_project["project_id"]
+        self.workspace.save_draft(
+            project_id,
+            {
+                "name": self.name_input.text(),
+                "brief": self.brief_input.toPlainText(),
+                "chat_message": self.chat_input.toPlainText(),
+                "production_set_count": self.production_set_count_input.text(),
+                "component": {
+                    "category": self.component_category.currentData(),
+                    "name": self.component_name_input.text(),
+                    "quantity_per_set": self.component_quantity_input.text(),
+                    "quantity_unit": self.component_unit_input.text(),
+                    "specifications": self.component_specifications_input.toPlainText(),
+                    "attributes": self.component_attributes_input.toPlainText(),
+                    "customer_price": self.customer_price_input.text(),
+                    "customer_price_currency": self.customer_price_currency.currentText(),
+                    "quote_unit": self.quote_unit_input.text(),
+                    "excluded_from_quote": self.exclude_from_quote_input.isChecked(),
+                },
+            },
+        )
+        self.local_draft_label.setText("草稿已使用当前 Windows 用户 DPAPI 加密保存在本机")
+
+    def _recover_pending_operation(self) -> None:
+        recovered_before = len(self.workspace.local_state.get("recovered_operations", []))
+        pending = self.workspace.reconcile_pending_operations()
+        if not pending:
+            recovered_after = len(self.workspace.local_state.get("recovered_operations", []))
+            message = (
+                "服务端已确认待查操作完成，项目内容已重新加载。"
+                if recovered_after > recovered_before
+                else "没有等待确认的写入操作"
+            )
+            self._refresh_projects()
+            self.statusBar().showMessage(message)
+            return
+        labels = [
+            f"{record['kind']} · {record['operation_id']} / {record['step_id']} · "
+            f"{record.get('recovery_status', '待查询')}"
+            for record in pending
+        ]
+        label, accepted = QInputDialog.getItem(
+            self, "恢复待确认操作", "选择一项服务端结果待确认的写入", labels, 0, False
+        )
+        if not accepted:
+            return
+        record = pending[labels.index(label)]
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("确认写入结果")
+        dialog.setText(
+            "已查询服务端操作回执。若回执尚不存在，重试会复用原操作标识和步骤标识。"
+        )
+        retry_button = dialog.addButton("明确重试原操作", QMessageBox.ButtonRole.AcceptRole)
+        discard_button = dialog.addButton(
+            "丢弃本机待查内容", QMessageBox.ButtonRole.DestructiveRole
+        )
+        dialog.addButton("稍后处理", QMessageBox.ButtonRole.RejectRole)
+        dialog.exec()
+        selected = dialog.clickedButton()
+        try:
+            if selected == retry_button:
+                self.workspace.retry_pending_operation(
+                    record["operation_id"], record["step_id"]
+                )
+                self._refresh_projects()
+                self.statusBar().showMessage("已使用原操作标识重试并确认结果")
+            elif selected == discard_button:
+                self.workspace.discard_pending_operation(
+                    record["operation_id"], record["step_id"]
+                )
+                self.statusBar().showMessage("本机待查内容已丢弃，未重放写入")
+        except ApiError as error:
+            self.statusBar().showMessage(_error_message(error))
+
     def _show_project(self, project: dict) -> None:
-        self.name_input.setText(project["name"])
-        self.brief_input.setPlainText(project.get("content", {}).get("brief", ""))
+        draft = self.workspace.draft_for(project["project_id"])
+        previous_loading_state = self._loading_form
+        self._loading_form = True
+        self.name_input.setText(draft.get("name", project["name"]))
+        self.brief_input.setPlainText(
+            draft.get("brief", project.get("content", {}).get("brief", ""))
+        )
+        self.chat_input.setPlainText(draft.get("chat_message", ""))
+        if draft.get("production_set_count") is not None:
+            self.production_set_count_input.setText(draft["production_set_count"])
+        component = draft.get("component", {})
+        if component:
+            self.component_category.setCurrentIndex(
+                max(0, self.component_category.findData(component.get("category")))
+            )
+            self.component_name_input.setText(component.get("name", ""))
+            self.component_quantity_input.setText(component.get("quantity_per_set", ""))
+            self.component_unit_input.setText(component.get("quantity_unit", "piece"))
+            self.component_specifications_input.setPlainText(
+                component.get("specifications", "")
+            )
+            self.component_attributes_input.setPlainText(component.get("attributes", ""))
+            self.customer_price_input.setText(component.get("customer_price", ""))
+            self.customer_price_currency.setCurrentText(
+                component.get("customer_price_currency", "CNY")
+            )
+            self.quote_unit_input.setText(component.get("quote_unit", "piece"))
+            self.exclude_from_quote_input.setChecked(
+                component.get("excluded_from_quote", False)
+            )
+        self._loading_form = previous_loading_state
+        self.local_draft_label.setText(
+            "已恢复加密本机草稿，尚未提交到服务端"
+            if draft
+            else "本机加密草稿尚未提交到服务端"
+        )
 
 
 def _error_message(error: ApiError) -> str:
@@ -1111,6 +1349,10 @@ def _error_message(error: ApiError) -> str:
         return "配置已发生变化，请重新预览报价。"
     if error.code == "quote_rule_version_conflict":
         return "报价规则已更新，请重新预览三档方案。"
+    if error.code == "request_timeout":
+        return "请求超时，服务端结果尚未确认。可在恢复页查询回执后明确重试原操作。"
+    if error.code == "service_unavailable":
+        return "服务端暂不可用。项目写入结果可能未知，请先查询操作回执。"
     if error.code == "network_unavailable":
         return "连接暂不可用，报价结果未确认。可以重试同一操作。"
     return f"服务端拒绝了请求（{error.code}，HTTP {error.status_code}）。"
