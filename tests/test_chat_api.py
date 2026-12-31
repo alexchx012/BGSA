@@ -63,6 +63,8 @@ def test_prompt_requires_clarification_for_ambiguous_sizes_and_zero_quantity():
     assert "最大" in SYSTEM_PROMPT
     assert "零数量" in SYSTEM_PROMPT
     assert "失败后最多尝试一次修正" in SYSTEM_PROMPT
+    assert "所有报价阻塞规格" in SYSTEM_PROMPT
+    assert "不调用 add_component" in SYSTEM_PROMPT
 
 
 def test_prompt_and_quote_schema_cover_explicit_cost_impact_requests():
@@ -82,6 +84,16 @@ def test_prompt_and_quote_schema_cover_explicit_cost_impact_requests():
     assert "变更前配置" in preview_quote["description"]
     assert "预览本身不授权" in preview_quote["description"]
     assert "模型不得估算、代算或保证金额变化" in preview_quote["description"]
+
+
+def test_add_component_schema_requires_all_blocking_specs_before_creation():
+    add_component = next(
+        tool["function"] for tool in TOOL_SCHEMAS if tool["function"]["name"] == "add_component"
+    )
+    specifications = add_component["parameters"]["properties"]["specifications"]
+
+    assert "必须同时明确 size 和 material" in specifications["description"]
+    assert "不调用 add_component" in specifications["description"]
 
 
 def test_invalid_component_tool_result_returns_safe_field_error_to_model(tmp_path):
@@ -129,6 +141,55 @@ def test_invalid_component_tool_result_returns_safe_field_error_to_model(tmp_pat
     assert '"field": "face_count"' in tool_result
     assert '"error": "integer_required"' in tool_result
     assert "6 faces" not in tool_result
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
+
+
+def test_incomplete_standard_component_is_rejected_before_any_bom_write(tmp_path):
+    model = ToolResultCapturingModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "card",
+                            "name": "主牌组",
+                            "quantity_per_set": 54,
+                            "specifications": {},
+                        },
+                        "id": "add-card-without-required-specifications",
+                    }
+                ],
+            ),
+            AIMessage(content="添加卡牌前请提供尺寸和材质。"),
+        ]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-rejects-incomplete-card.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "我想新增一个标准卡牌条目"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    tool_result = model.invocations[1][-1].content
+    assert response.status_code == 200
+    assert response.json()["answer"] == "添加卡牌前请提供尺寸和材质。"
+    assert response.json()["tool_steps"] == [
+        {"tool": "add_component", "status": "failed"}
+    ]
+    assert '"error": "required_component_specifications_missing"' in tool_result
+    assert '"field": "size"' in tool_result
+    assert '"field": "material"' in tool_result
     assert bom["project_version"] == 1
     assert bom["items"] == []
 

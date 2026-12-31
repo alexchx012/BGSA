@@ -66,6 +66,16 @@ def test_tuning_output_must_be_new_and_under_runs_directory(tmp_path, monkeypatc
         tuning.safe_output_path(inside, "TUNE1")
 
 
+def test_targeted_regression_runner_selects_only_the_requested_scenario():
+    _, scenarios, scenario_set = tuning.select_tuning_scenarios("development", "DS02")
+
+    assert scenario_set == "targeted-regression"
+    assert [scenario["id"] for scenario in scenarios] == ["DS02"]
+
+    with pytest.raises(ValueError, match="must use the development"):
+        tuning.select_tuning_scenarios("held-out", "DS02")
+
+
 def test_raw_model_capture_keeps_customer_text_and_tool_call_but_omits_reasoning():
     class Response:
         content = [

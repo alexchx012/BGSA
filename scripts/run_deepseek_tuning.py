@@ -64,6 +64,21 @@ def load_plan_and_scenarios(scenario_set: str = "development") -> tuple[dict, li
     return plan, [scenarios_by_id[scenario_id] for scenario_id in selected_ids]
 
 
+def select_tuning_scenarios(
+    scenario_set: str, scenario_id: str | None
+) -> tuple[dict, list[dict], str]:
+    if scenario_id is None:
+        plan, scenarios = load_plan_and_scenarios(scenario_set)
+        return plan, scenarios, scenario_set
+    if scenario_set != "development":
+        raise ValueError("A targeted regression must use the development scenario set.")
+    plan, all_scenarios = load_plan_and_scenarios("full")
+    selected = [scenario for scenario in all_scenarios if scenario["id"] == scenario_id]
+    if len(selected) != 1:
+        raise ValueError("Targeted scenario ID is not present in the frozen scenario file.")
+    return plan, selected, "targeted-regression"
+
+
 def rubric_hash(plan: dict) -> str:
     source = "\n".join(
         inspect.getsource(function)
@@ -616,13 +631,18 @@ def run_tuning_evaluation(
     experiment_id: str,
     *,
     scenario_set: str = "development",
+    scenario_id: str | None = None,
     run_live: bool = False,
 ) -> dict:
     if not run_live:
         raise ValueError("Live DeepSeek requests require the explicit --run-live flag.")
     output_path = safe_output_path(output_path, experiment_id)
-    plan, scenarios = load_plan_and_scenarios(scenario_set)
-    report = create_report(experiment_id, output_path, plan, scenario_set, scenarios)
+    plan, scenarios, recorded_scenario_set = select_tuning_scenarios(
+        scenario_set, scenario_id
+    )
+    report = create_report(
+        experiment_id, output_path, plan, recorded_scenario_set, scenarios
+    )
     write_report(output_path, report)
 
     with tempfile.TemporaryDirectory(prefix="bgsa-deepseek-dev-") as temp_dir:
@@ -730,6 +750,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=("development", "held-out", "full"),
         default="development",
     )
+    parser.add_argument("--scenario-id")
     parser.add_argument("--experiment-id", required=True)
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args(argv)
@@ -740,6 +761,7 @@ def main(argv: list[str] | None = None) -> int:
             arguments.output,
             arguments.experiment_id,
             scenario_set=arguments.scenario_set,
+            scenario_id=arguments.scenario_id,
             run_live=True,
         )
     except (FileExistsError, RuntimeError, ValueError) as error:

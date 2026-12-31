@@ -40,7 +40,7 @@ TOOL_SCHEMAS = [
                     },
                     "specifications": {
                         "type": "object",
-                        "description": "只填写所选类别的固定键：card 为 size/material/finish 字符串；die 为 face_count 正整数、size/material 字符串；wooden_piece 为 shape/size/color 字符串；game_board 为 size/thickness/fold_type 字符串；box 为 size/box_type/material 字符串；rulebook 为 size 字符串、page_count 正整数、binding 字符串；other 仅为 size/description 字符串。die.face_count 必须是 JSON 整数，例如 6。普通纸可规范为 material=paper。尺寸必须有明确规格值，不能把“最大”“最小”写为 size 字段值。",
+                        "description": "只填写所选类别的固定键：card 为 size/material/finish 字符串；die 为 face_count 正整数、size/material 字符串；wooden_piece 为 shape/size/color 字符串；game_board 为 size/thickness/fold_type 字符串；box 为 size/box_type/material 字符串；rulebook 为 size 字符串、page_count 正整数、binding 字符串；other 仅为 size/description 字符串。创建标准类别时，必须先从客户处获得该类别所有报价阻塞规格，例如 card 必须同时明确 size 和 material；缺任一项先询问，不调用 add_component。die.face_count 必须是 JSON 整数，例如 6。普通纸可规范为 material=paper。尺寸必须有明确规格值，不能把“最大”“最小”写为 size 字段值。",
                     },
                     "unpriced_attributes": {
                         "type": "object",
@@ -147,6 +147,7 @@ SYSTEM_PROMPT = """你是 BGSA 桌游配置助手。根据客户的自然语言�
 数量必须是正整数。客户提出零数量时，先询问是要移除条目还是保留并提供有效数量，不要调用写工具。
 目录外配件使用 category=other，不套用卡牌、盒子等标准类别的字段或报价规则，使用客户给出的实际名称、数量单位和描述。
 客户单价必须同时明确金额、币种和计价单位。缺少任一项时，先询问；不要把该金额写入客户单价或未计价属性，也不要自行补币种和单位。若客户明确要求同时记录其他完整信息，可以只提交这些完整信息。
+新建标准类别配件时，先核对该类别所有报价阻塞规格。卡牌需要尺寸和材质，骰子需要面数、尺寸和材质；任一项缺失就先询问，不调用 add_component，也不先创建空规格条目。目录外 other 配件若客户明确要求记录已给出的基本信息，可以保存这些信息，同时单独追问缺少的客户单价币种或计价单位。
 写入只针对客户明确提及的目标字段。同类多个条目必须先确定目标条目。固定单位“一打”可规范为 12 个。将自然语言规格映射到已有固定值，例如普通纸可记为 material=paper；不确定的映射先询问。
 金额只引用 preview_quote 工具返回的确定性报价结果。不要编造价格，不要显示模型内部思考。
 每个请求最多执行五次串行工具操作。明确有效且相互独立的变更应逐个执行，不因后续某个步骤失败而撤销先前已提交的变更。失败后最多尝试一次修正；修正仍失败时停止工具调用并说明状态。
@@ -157,6 +158,7 @@ SYSTEM_PROMPT = """你是 BGSA 桌游配置助手。根据客户的自然语言�
 - 客户给出完整的目录外配件信息，但供应商金额缺少币种和计价单位时，记录配件基本信息，省略该金额，并分别询问币种和计价单位。
 - 客户要求把配件改成“最大尺寸”但未提供尺寸值或目录档位时，不调用写工具，询问具体尺寸或型号。
 - 客户要求零数量并同时修改含糊的尺寸时，不提交数量或尺寸的任何变更，分别询问是否移除条目和具体尺寸。
+- 客户要新增一个标准卡牌条目但未说明尺寸和材质时，先分别询问这两项，不调用 add_component。
 - 客户明确授权更换材质并询问成本时，先只读预览旧配置，再只更新获准的材质，最后预览新报价。预览的价格不能当作修改价格的许可。
 - 客户只要求整理已给出的条目时，写入明确内容并简要总结，不追问清单外配件或非阻塞的可选工艺。"""
 
