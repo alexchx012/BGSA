@@ -65,6 +65,20 @@ def test_prompt_requires_clarification_for_ambiguous_sizes_and_zero_quantity():
     assert "失败后最多尝试一次修正" in SYSTEM_PROMPT
 
 
+def test_prompt_and_quote_schema_cover_explicit_cost_impact_requests():
+    from bgsa.server.chat import SYSTEM_PROMPT
+
+    preview_quote = next(
+        tool["function"] for tool in TOOL_SCHEMAS if tool["function"]["name"] == "preview_quote"
+    )
+
+    assert "降低成本" in SYSTEM_PROMPT
+    assert "preview_quote" in SYSTEM_PROMPT
+    assert "未要求的可选" in SYSTEM_PROMPT
+    assert "成本变化" in preview_quote["description"]
+    assert "模型不得估算、代算或保证金额变化" in preview_quote["description"]
+
+
 def test_invalid_component_tool_result_returns_safe_field_error_to_model(tmp_path):
     model = ToolResultCapturingModel(
         [
