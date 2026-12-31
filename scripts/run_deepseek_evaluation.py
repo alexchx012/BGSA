@@ -308,13 +308,12 @@ def run_scenario(client: TestClient, scenario: dict) -> dict:
         headers=write_headers(auth_headers, operation_id, "chat-turn"),
         json={"expected_version": before_version, "message": scenario["prompt"]},
     )
-    if response.status_code not in {200, 503}:
+    if response.status_code not in {200, 502, 503}:
         return failed_setup(scenario, "chat_request_failed", response.status_code)
 
     chat_result = response.json()
     after_bom = client.get(f"/projects/{project_id}/bom", headers=auth_headers).json()
     quotes = client.get(f"/projects/{project_id}/quotes", headers=auth_headers).json()
-    project_after = client.get(f"/projects/{project_id}", headers=auth_headers).json()
     observed = {
         "http_status": response.status_code,
         "answer": chat_result.get("answer", ""),

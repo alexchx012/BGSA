@@ -333,12 +333,19 @@ class PrivacyModel:
                             "quantity_per_set": 12,
                             "specifications": {"size": "standard", "material": "paper"},
                             "unpriced_attributes": {"private": "PRIVATE_TOOL_ARGUMENT"},
+                            "field_sources": {
+                                "category": "explicit", "name": "explicit",
+                                "quantity_per_set": "explicit",
+                                "specifications.size": "explicit",
+                                "specifications.material": "explicit",
+                                "unpriced_attributes.private": "explicit",
+                            },
                         },
                         "id": "private-add-card",
                     }
                 ],
             )
-        return AIMessage(content="PRIVATE_ASSISTANT_REPLY")
+        return AIMessage(content='{"version":1,"type":"committed"}')
 
 
 def write_headers(operation_id: str, step_id: str) -> dict[str, str]:

@@ -276,6 +276,14 @@ def calculate_quote(
 
         effective_specifications = dict(item["specifications"])
         assumptions = []
+        for path in item.get("assumed_fields", []):
+            field = path.rsplit(".", 1)[-1]
+            if field in effective_specifications:
+                assumptions.append({
+                    "field": field,
+                    "value": effective_specifications[field],
+                    "reason": "客户尚未确认，该非阻塞字段作为报价假设",
+                })
         for field, value in active_rules["assumed_specifications"].get(
             item["category"], {}
         ).items():
@@ -351,6 +359,8 @@ def quote_input_snapshot(bom: dict[str, Any]) -> dict[str, Any]:
                 "unpriced_attributes": deepcopy(item.get("unpriced_attributes", {})),
                 "customer_unit_price": deepcopy(item.get("customer_unit_price")),
                 "excluded_from_quote": item.get("excluded_from_quote", False),
+                "field_sources": deepcopy(item.get("field_sources", {})),
+                "assumed_fields": deepcopy(item.get("assumed_fields", [])),
             }
             for item in bom["items"]
         ],

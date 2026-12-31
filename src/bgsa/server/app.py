@@ -71,7 +71,7 @@ from bgsa.server.quotes import (
     quote_input_snapshot,
 )
 from bgsa.server.quote_options import build_quote_options
-from bgsa.server.chat import run_chat_turn
+from bgsa.server.chat import ChatTurn, run_chat_turn
 
 
 load_dotenv()
@@ -96,6 +96,19 @@ DIAGNOSTIC_ERROR_CODES = {
     "project_version_conflict",
     "quote_blocked",
     "tool_operation_failed",
+    "empty_model_response",
+    "invalid_response_envelope",
+    "model_declared_failure",
+    "unverified_model_claim",
+    "unauthorized_tool",
+    "parallel_tools",
+    "tool_attempts_exhausted",
+    "tool_round_limit",
+    "invalid_provenance",
+    "required_component_specifications_missing",
+    "invalid_arguments",
+    "invalid_provenance",
+    "component_target_required",
 }
 MINIMUM_CLIENT_API_VERSION = API_CONTRACT_VERSION
 MAXIMUM_CLIENT_API_VERSION = API_CONTRACT_VERSION
@@ -295,7 +308,7 @@ def create_deepseek_model() -> ChatOpenAI:
         base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
         temperature=0,
         timeout=60,
-        max_retries=1,
+        max_retries=0,
         extra_body={"thinking": {"type": "disabled"}},
     )
 
@@ -319,6 +332,54 @@ def diagnostic_error_code(value: Any) -> str:
     if isinstance(candidate, str) and candidate in DIAGNOSTIC_ERROR_CODES:
         return candidate
     return "tool_operation_failed"
+
+
+def validate_chat_field_sources(
+    tool: str, arguments: dict[str, Any], sources: Any, bom: dict[str, Any]
+) -> dict[str, Any]:
+    expected = set()
+    assumed = []
+    if tool == "add_component":
+        expected.update({"category", "name", "quantity_per_set"})
+        category = arguments.get("category", "")
+        if not isinstance(category, str):
+            return {"error": "invalid_provenance", "pending": [], "assumed": []}
+    else:
+        expected.add("entry_id")
+        entry_id = arguments.get("entry_id")
+        item = next((item for item in bom["items"] if item["entry_id"] == entry_id), None)
+        category = item.get("category", "") if item else ""
+        if item is None:
+            return {"error": None, "pending": [], "assumed": []}
+    for key in ("quantity_unit", "name", "quantity_per_set"):
+        if key in arguments:
+            expected.add(key)
+    for group in ("specifications", "unpriced_attributes", "customer_unit_price"):
+        values = arguments.get(group, {})
+        if isinstance(values, dict):
+            expected.update(f"{group}.{key}" for key in values)
+    if not isinstance(sources, dict) or set(sources) != expected:
+        return {"error": "invalid_provenance", "pending": [], "assumed": []}
+    if any(
+        not isinstance(value, str) or value not in {"explicit", "inferred", "assumed"}
+        for value in sources.values()
+    ):
+        return {"error": "invalid_provenance", "pending": [], "assumed": []}
+    blocking = set(BLOCKING_FIELDS.get(category, {}))
+    blocking_paths = {f"specifications.{field}" for field in blocking}
+    blocking_paths.update({"category", "name", "quantity_per_set", "quantity_unit", "entry_id"})
+    pending = [path for path in expected if path in blocking_paths and sources[path] == "inferred"]
+    assumed_fields_by_category = {"card": {"finish"}, "wooden_piece": {"color"}}
+    allowed_assumptions = {
+        f"specifications.{field}" for field in assumed_fields_by_category.get(category, set())
+    }
+    assumed = [path for path in expected if sources[path] == "assumed"]
+    if any(path not in allowed_assumptions for path in assumed):
+        return {"error": "invalid_provenance", "pending": [], "assumed": []}
+    if pending:
+        fields = list(dict.fromkeys(path.rsplit(".", 1)[-1] for path in pending))
+        return {"error": None, "pending": fields, "assumed": assumed}
+    return {"error": None, "pending": [], "assumed": assumed}
 
 
 def safe_validation_field_errors(error: ValidationError) -> list[dict[str, str]]:
@@ -623,7 +684,11 @@ def create_app(
         ).all()
         return {
             "operation_id": operation_id,
-            "status": "completed" if receipts else "not_found",
+            "status": (
+                "not_found" if not receipts
+                else "failed" if any(receipt.status_code >= 400 for receipt in receipts)
+                else "completed"
+            ),
             "steps": [
                 {
                     "project_id": receipt.project_id,
@@ -1490,7 +1555,15 @@ def create_app(
         ]
         tool_write_count = 0
 
-        diagnostic_steps: list[dict[str, Any]] = []
+        turn = ChatTurn(project.version)
+        context = {
+            "project_version": project.version,
+            "quote_rule_version": ensure_quote_rule_state(session).current_version,
+            "bom": project_bom(project),
+            "history": history[-12:],
+            "current_user_message": payload.message,
+        }
+        session.commit()
 
         def execute_chat_tool(name: str, arguments: dict[str, Any], tool_index: int):
             nonlocal tool_write_count
@@ -1505,10 +1578,16 @@ def create_app(
                 blockers = quote_blockers(bom)
                 if blockers:
                     return {"blocking_fields": blockers, "amount": None}, False
-                return calculate_quote(bom), False
+                rule_state = session.get(QuoteRuleState, 1)
+                version = rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
+                published = session.get(QuoteRuleVersion, version)
+                rules = published.rules if published is not None else default_quote_rules()
+                return calculate_quote(bom, rules=rules, rule_version=version), False
 
             if name == "add_component":
                 category = arguments.get("category")
+                if not isinstance(category, str):
+                    return {"error": "invalid_component_specification"}, False
                 required_specifications = BLOCKING_FIELDS.get(category)
                 if required_specifications:
                     proposed_item = {
@@ -1532,6 +1611,20 @@ def create_app(
                             "blocking_fields": missing_specifications,
                         }, False
 
+            field_sources = arguments.get("field_sources")
+            validation = validate_chat_field_sources(name, arguments, field_sources, project_bom(project))
+            if validation["error"]:
+                return {"error": validation["error"]}, False
+            if validation["pending"]:
+                return {
+                    "pending": True,
+                    "type": "confirmation",
+                    "fields": validation["pending"],
+                }, False
+            if not isinstance(field_sources, dict):
+                return {"error": "invalid_provenance"}, False
+            arguments = {key: value for key, value in arguments.items() if key != "field_sources"}
+
             expected_version = payload.expected_version + tool_write_count
             tool_step_id = _chat_tool_step_id(step_id, tool_index)
             if name == "add_component":
@@ -1539,6 +1632,7 @@ def create_app(
                     {"expected_version": expected_version, **arguments}
                 )
                 request_body = component_payload.model_dump()
+                request_body["field_sources"] = field_sources
                 method = "POST"
                 tool_path = f"/projects/{project_id}/components"
             elif name == "update_component":
@@ -1552,13 +1646,14 @@ def create_app(
                 if not changes or any(value is None for value in changes.values()):
                     return {"error": "component_update_required"}, False
                 request_body = component_payload.model_dump(exclude_unset=True)
+                request_body["field_sources"] = field_sources
                 method = "PATCH"
                 tool_path = f"/projects/{project_id}/components/{entry_id}"
             elif name == "remove_component":
                 entry_id = arguments.get("entry_id", "")
                 if not entry_id:
                     return {"error": "component_target_required"}, False
-                request_body = {}
+                request_body = {"field_sources": field_sources}
                 method = "DELETE"
                 tool_path = f"/projects/{project_id}/components/{entry_id}"
             else:
@@ -1588,6 +1683,8 @@ def create_app(
                         component_payload, bom["production_set_count"]
                     )
                     item["entry_id"] = str(uuid4())
+                    item["field_sources"] = field_sources
+                    item["assumed_fields"] = validation["assumed"]
                     bom["items"].append(item)
                 elif name == "update_component":
                     item_index = next(
@@ -1608,6 +1705,15 @@ def create_app(
                         current_item, patch_values, bom["production_set_count"]
                     )
                     updated["entry_id"] = current_item["entry_id"]
+                    current_sources = current_item.get("field_sources") or {}
+                    updated["field_sources"] = {**current_sources, **field_sources}
+                    assumed_fields = set(current_item.get("assumed_fields") or [])
+                    for path, source in field_sources.items():
+                        if source == "assumed":
+                            assumed_fields.add(path)
+                        else:
+                            assumed_fields.discard(path)
+                    updated["assumed_fields"] = sorted(assumed_fields)
                     bom["items"][item_index] = updated
                     item = updated
                 else:
@@ -1632,6 +1738,8 @@ def create_app(
                     response_factory=lambda version: {
                         **response_body,
                         "project_version": version,
+                        "operation_id": operation_id,
+                        "step_id": tool_step_id,
                     },
                 )
                 tool_write_count += 1
@@ -1641,74 +1749,30 @@ def create_app(
                     "error": "invalid_component_specification",
                     "field_errors": safe_validation_field_errors(error),
                 }, False
+            except ValueError:
+                return {"error": "invalid_component_specification"}, False
             except HTTPException as error:
-                return {"error": error.detail}, False
+                detail = error.detail if isinstance(error.detail, dict) else {}
+                return {
+                    "error": detail.get("code", "tool_operation_failed"),
+                    "project_version": detail.get("current_version", project.version),
+                }, False
 
-        def execute_tool(name: str, arguments: dict[str, Any], tool_index: int):
-            started_at = time.perf_counter()
-            tool_name = name if name in DIAGNOSTIC_TOOL_NAMES else "unknown"
-            try:
-                result, committed = execute_chat_tool(name, arguments, tool_index)
-            except Exception:
-                diagnostic_steps.append(
-                    {
-                        "tool_name": tool_name,
-                        "step_status": "failed",
-                        "round_number": tool_index,
-                        "step_id": _chat_tool_step_id(step_id, tool_index),
-                        "elapsed_ms": int((time.perf_counter() - started_at) * 1000),
-                        "error_code": "tool_operation_failed",
-                    }
-                )
-                raise
-
-            failed_tool = isinstance(result, dict) and "error" in result
-            diagnostic_steps.append(
-                {
-                    "tool_name": tool_name,
-                    "step_status": (
-                        "failed" if failed_tool else "committed" if committed else "completed"
-                    ),
-                    "round_number": tool_index,
-                    "step_id": _chat_tool_step_id(step_id, tool_index),
-                    "elapsed_ms": int((time.perf_counter() - started_at) * 1000),
-                    "error_code": (
-                        diagnostic_error_code(result.get("error")) if failed_tool else None
-                    ),
-                }
-            )
-            return result, committed
-
-        request_started_at = time.perf_counter()
-        try:
-            model = request.app.state.chat_model_factory()
-            result = run_chat_turn(model, history, payload.message, execute_tool)
-            answer = result.answer
-            tool_steps = result.tool_steps
-            status_code = (
-                status.HTTP_503_SERVICE_UNAVAILABLE
-                if result.failed
-                else status.HTTP_200_OK
-            )
-        except Exception:
-            answer = "AI 服务暂时不可用。本条消息已保存，已提交的配件修改不会回滚。"
-            tool_steps = []
-            failed = True
-            status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-        else:
-            failed = result.failed
-
-        if not diagnostic_steps:
-            diagnostic_steps.append(
-                {
-                    "tool_name": None,
-                    "step_status": "failed" if failed else "completed",
-                    "round_number": 0,
-                    "step_id": step_id,
-                    "elapsed_ms": int((time.perf_counter() - request_started_at) * 1000),
-                    "error_code": "model_unavailable" if failed else None,
-                }
-            )
+        started = time.perf_counter()
+        response_body = run_chat_turn(request.app.state.chat_model_factory, context, execute_chat_tool, turn)
+        error_code = response_body["error_code"]
+        status_code = 200
+        if error_code:
+            status_code = 503 if error_code in {"model_unavailable", "tool_operation_failed"} else 502
+        diagnostic_steps = list(turn.steps)
+        if not diagnostic_steps or error_code:
+            diagnostic_steps.append({
+                "tool": None, "status": "failed" if error_code else "completed",
+                "round": turn.steps[-1]["round"] if turn.steps else 0,
+                "project_version": turn.version,
+                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                "error_code": error_code,
+            })
 
         assistant_record = ConversationMessage(
             id=str(uuid4()),
@@ -1716,15 +1780,9 @@ def create_app(
             operation_id=operation_id,
             step_id=step_id,
             role="assistant",
-            content=answer,
+            content=response_body["answer"],
             created_at=utc_now(),
         )
-        response_body = {
-            "answer": answer,
-            "tool_steps": tool_steps,
-            "project_version": project.version,
-            "failed": failed,
-        }
         session.add(assistant_record)
         session.add(
             OperationReceipt(
@@ -1747,12 +1805,13 @@ def create_app(
                     subject_id=subject.id,
                     project_id=project_id,
                     operation_id=operation_id,
-                    step_id=diagnostic_step["step_id"],
+                    step_id=(_chat_tool_step_id(step_id, diagnostic_step["round"])
+                             if diagnostic_step["tool"] else step_id),
                     model_name=model_name,
-                    tool_name=diagnostic_step["tool_name"],
-                    step_status=diagnostic_step["step_status"],
-                    project_version=project.version,
-                    round_number=diagnostic_step["round_number"],
+                    tool_name=diagnostic_step["tool"],
+                    step_status=diagnostic_step["status"],
+                    project_version=diagnostic_step["project_version"],
+                    round_number=diagnostic_step["round"],
                     elapsed_ms=diagnostic_step["elapsed_ms"],
                     error_code=diagnostic_step["error_code"],
                     created_at=assistant_record.created_at,
