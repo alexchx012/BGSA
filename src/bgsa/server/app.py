@@ -62,6 +62,7 @@ from bgsa.server.quotes import (
     quote_blockers,
     quote_input_snapshot,
 )
+from bgsa.server.quote_options import build_quote_options
 from bgsa.server.chat import run_chat_turn
 
 
@@ -126,6 +127,19 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: int = Field(ge=1)
+
+
+class QuoteOptionsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    budget_total_fen: int | None = Field(default=None, ge=1)
+    hard_constraints: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+class QuoteOptionApplyRequest(QuoteOptionsRequest):
+    rule_version: str = Field(min_length=1, max_length=80)
+    accept_budget_conflict: bool = False
 
 
 class QuoteRuleDraftUpdate(BaseModel):
@@ -1017,6 +1031,182 @@ def create_app(
         rules = published.rules if published is not None else default_quote_rules()
         quote = calculate_quote(bom, rules=rules, rule_version=rule_version)
         return {**quote, "project_version": project.version, "is_preview": True}
+
+    @app.post("/projects/{project_id}/quote-options/preview")
+    def preview_quote_options(
+        project_id: str,
+        payload: QuoteOptionsRequest,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        if payload.expected_version != project.version:
+            current_snapshot = {
+                "name": project.name,
+                "content": project.content if isinstance(project.content, dict) else {},
+            }
+            raise build_version_conflict(
+                session, project, payload.expected_version, current_snapshot
+            )
+
+        rule_state = session.get(QuoteRuleState, 1)
+        rule_version = (
+            rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
+        )
+        published = session.get(QuoteRuleVersion, rule_version)
+        rules = published.rules if published is not None else default_quote_rules()
+        try:
+            result = build_quote_options(
+                project_bom(project),
+                rules,
+                rule_version,
+                payload.hard_constraints,
+                payload.budget_total_fen,
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_options_invalid", "message": str(error)},
+            ) from error
+        if result["blocking_fields"]:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_blocked", "blocking_fields": result["blocking_fields"]},
+            )
+        return {
+            "project_version": project.version,
+            "rule_version": rule_version,
+            "options": [
+                {key: value for key, value in option.items() if key != "candidate_bom"}
+                for option in result["options"]
+            ],
+        }
+
+    @app.post("/projects/{project_id}/quote-options/{level}/apply")
+    def apply_quote_option(
+        project_id: str,
+        level: Literal["economy", "standard", "premium"],
+        payload: QuoteOptionApplyRequest,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        request_hash = request_fingerprint(
+            "POST",
+            f"/projects/{project_id}/quote-options/{level}/apply",
+            payload.expected_version,
+            payload.model_dump(),
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
+        if payload.expected_version != project.version:
+            current_snapshot = {
+                "name": project.name,
+                "content": project.content if isinstance(project.content, dict) else {},
+            }
+            raise build_version_conflict(
+                session, project, payload.expected_version, current_snapshot
+            )
+
+        rule_state = session.get(QuoteRuleState, 1)
+        rule_version = (
+            rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
+        )
+        published = session.get(QuoteRuleVersion, rule_version)
+        rules = published.rules if published is not None else default_quote_rules()
+        if payload.rule_version != rule_version:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "quote_rule_version_conflict",
+                    "expected_rule_version": payload.rule_version,
+                    "current_rule_version": rule_version,
+                },
+            )
+        try:
+            result = build_quote_options(
+                project_bom(project),
+                rules,
+                rule_version,
+                payload.hard_constraints,
+                payload.budget_total_fen,
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_options_invalid", "message": str(error)},
+            ) from error
+        if result["blocking_fields"]:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_blocked", "blocking_fields": result["blocking_fields"]},
+            )
+        option = next(option for option in result["options"] if option["level"] == level)
+        if option["budget_conflict"] and not payload.accept_budget_conflict:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "budget_conflict_requires_confirmation",
+                    "level": level,
+                    "budget_total_fen": payload.budget_total_fen,
+                    "quote_total_fen": option["total_fen"],
+                },
+            )
+
+        calculated = option["quote"]
+        option_bom = option["candidate_bom"]
+        quote_id = str(uuid4())
+        created_at = utc_now()
+        new_content = content_with_bom(project.content, option_bom)
+        new_content["hard_constraints"] = payload.hard_constraints
+        new_content["current_quote_id"] = quote_id
+
+        def save_quote(session: Session, project_version: int) -> None:
+            session.add(
+                Quote(
+                    id=quote_id,
+                    project_id=project.id,
+                    project_version=project_version,
+                    rule_version=calculated["rule_version"],
+                    currency=calculated["currency"],
+                    total_fen=calculated["total_fen"],
+                    per_set_fen=calculated["per_set_fen"],
+                    input_snapshot=calculated["input_snapshot"],
+                    line_items=calculated["line_items"],
+                    created_at=created_at,
+                )
+            )
+
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=payload.expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=project.name,
+            new_content=new_content,
+            response_factory=lambda version: {
+                **{key: value for key, value in option.items() if key != "candidate_bom"},
+                "quote_id": quote_id,
+                "created_at": created_at.isoformat(),
+                "project_version": version,
+                "is_current": True,
+            },
+            response_status=status.HTTP_201_CREATED,
+            extra_write=save_quote,
+        )
+        return JSONResponse(content=response, status_code=response_status)
 
     @app.post("/projects/{project_id}/quotes")
     def create_quote(

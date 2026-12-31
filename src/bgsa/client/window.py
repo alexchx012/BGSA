@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal, InvalidOperation
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMainWindow,
     QMessageBox,
+    QScrollArea,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -29,6 +31,21 @@ from bgsa.client.workbench import ProjectWorkspace
 
 
 class WorkbenchWindow(QMainWindow):
+    specification_labels = {
+        "size": "尺寸",
+        "material": "材质",
+        "finish": "表面工艺",
+        "face_count": "面数",
+        "shape": "形状",
+        "color": "颜色",
+        "thickness": "厚度",
+        "fold_type": "折叠方式",
+        "box_type": "盒型",
+        "page_count": "页数",
+        "binding": "装订方式",
+        "description": "描述",
+    }
+
     category_labels = {
         "卡牌": "card",
         "骰子": "die",
@@ -139,8 +156,9 @@ class WorkbenchWindow(QMainWindow):
         return page
 
     def _build_quote_page(self) -> QWidget:
-        page = QWidget(self)
-        layout = QVBoxLayout(page)
+        page = QTabWidget(self)
+        quote_page = QWidget(page)
+        layout = QVBoxLayout(quote_page)
         self.quote_status_label = QLabel("选择配置项目后查看报价状态。")
         self.quote_status_label.setWordWrap(True)
         layout.addWidget(self.quote_status_label)
@@ -182,7 +200,64 @@ class WorkbenchWindow(QMainWindow):
         layout.addWidget(QLabel("报价明细"))
         layout.addWidget(self.quote_detail_table, 2)
         self.displayed_quotes: list[dict] = []
+        page.addTab(quote_page, "当前报价与历史")
+        page.addTab(self._build_quote_options_page(page), "三档方案")
         return page
+
+    def _build_quote_options_page(self, parent: QWidget) -> QWidget:
+        scroll_area = QScrollArea(parent)
+        scroll_area.setWidgetResizable(True)
+        page = QWidget(scroll_area)
+        layout = QVBoxLayout(page)
+        layout.addWidget(
+            QLabel(
+                "系统按当前发布规则确定性计算三档金额。勾选的规格会作为硬性要求保留，"
+                "方案差异不代表未经验证的品质承诺。"
+            )
+        )
+        budget_form = QFormLayout()
+        self.option_budget_input = LineEdit()
+        self.option_budget_input.setPlaceholderText("可留空，例如 12000.00")
+        budget_form.addRow("整批预算（元）", self.option_budget_input)
+        layout.addLayout(budget_form)
+
+        layout.addWidget(QLabel("勾选不得被方案更改的当前规格"))
+        self.option_constraints_table = QTableWidget(0, 5)
+        self.option_constraints_table.setHorizontalHeaderLabels(
+            ["条目标识", "配件", "规格字段", "当前值", "硬性要求"]
+        )
+        self.option_constraints_table.setColumnHidden(0, True)
+        self.option_constraints_table.setMaximumHeight(170)
+        self.option_constraints_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.option_constraints_table)
+
+        self.preview_options_button = PrimaryPushButton("比较经济、标准和精品方案")
+        self.preview_options_button.clicked.connect(self._preview_quote_options)
+        layout.addWidget(self.preview_options_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.quote_options_table = QTableWidget(0, 6)
+        self.quote_options_table.setHorizontalHeaderLabels(
+            ["方案", "平均单套价", "整批总价", "相对标准差额", "差价说明", "预算"]
+        )
+        self.quote_options_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.quote_options_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.quote_options_table.itemSelectionChanged.connect(self._show_selected_quote_option)
+        self.quote_options_table.setMinimumHeight(145)
+        layout.addWidget(self.quote_options_table)
+        self.quote_option_details = TextEdit()
+        self.quote_option_details.setReadOnly(True)
+        self.quote_option_details.setPlaceholderText("选择一个方案以查看规格差异及建议理由")
+        self.quote_option_details.setMaximumHeight(120)
+        layout.addWidget(self.quote_option_details)
+        self.accept_budget_conflict_checkbox = CheckBox("我已了解超出预算，仍要应用该方案")
+        self.accept_budget_conflict_checkbox.setEnabled(False)
+        layout.addWidget(self.accept_budget_conflict_checkbox)
+        self.apply_quote_option_button = PushButton("预览后应用所选方案并保存报价")
+        self.apply_quote_option_button.clicked.connect(self._apply_selected_quote_option)
+        self.apply_quote_option_button.setEnabled(False)
+        layout.addWidget(self.apply_quote_option_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        layout.addStretch(1)
+        scroll_area.setWidget(page)
+        return scroll_area
 
     def _build_bom_page(self) -> QWidget:
         page = QWidget(self)
@@ -297,6 +372,7 @@ class WorkbenchWindow(QMainWindow):
         self.project_selector.blockSignals(False)
         self.save_button.setEnabled(self.workspace.current_project is not None)
         self.preview_quote_button.setEnabled(self.workspace.current_project is not None)
+        self.preview_options_button.setEnabled(self.workspace.current_project is not None)
         self.confirm_quote_button.setEnabled(False)
         self._show_bom(self.workspace.bom)
         self._show_chat()
@@ -324,6 +400,7 @@ class WorkbenchWindow(QMainWindow):
         self._show_quotes()
         self.save_button.setEnabled(True)
         self.preview_quote_button.setEnabled(True)
+        self.preview_options_button.setEnabled(True)
 
     def _create_project(self) -> None:
         name = self.name_input.text().strip()
@@ -471,7 +548,10 @@ class WorkbenchWindow(QMainWindow):
         try:
             preview = self.workspace.preview_quote()
         except ApiError as error:
-            if error.code in {"project_version_conflict", "quote_blocked"}:
+            if error.code in {
+                "project_version_conflict",
+                "quote_blocked",
+            }:
                 self.workspace.reload_quotes()
                 self._show_quotes()
             self.statusBar().showMessage(_error_message(error))
@@ -497,6 +577,154 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_quotes()
         self.statusBar().showMessage("报价版本已保存到服务端")
+
+    def _preview_quote_options(self) -> None:
+        self.quote_options_table.setRowCount(0)
+        self.quote_option_details.clear()
+        self.apply_quote_option_button.setEnabled(False)
+        self.accept_budget_conflict_checkbox.setChecked(False)
+        self.accept_budget_conflict_checkbox.setEnabled(False)
+        try:
+            budget_total_fen = self._read_option_budget()
+            hard_constraints = self._selected_hard_constraints()
+            result = self.workspace.preview_quote_options(hard_constraints, budget_total_fen)
+        except ApiError as error:
+            if error.code in {
+                "project_version_conflict",
+                "quote_blocked",
+            }:
+                self.workspace.reload_current_project()
+                self._show_bom(self.workspace.bom)
+                self._show_quotes()
+            self.statusBar().showMessage(_error_message(error))
+            return
+        except ValueError as error:
+            self.statusBar().showMessage(f"方案输入无效：{error}")
+            return
+
+        self.quote_options_table.setRowCount(len(result["options"]))
+        for row, option in enumerate(result["options"]):
+            difference = option["difference_from_standard_fen"]
+            difference_text = (
+                "基准"
+                if difference == 0
+                else f"{'+' if difference > 0 else '−'}{_format_money(abs(difference))}"
+            )
+            values = [
+                option["label"],
+                _format_money(option["per_set_fen"]),
+                _format_money(option["total_fen"]),
+                difference_text,
+                option["difference_reason"],
+                option["budget_message"] or "预算内 / 未设预算",
+            ]
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column == 0:
+                    item.setData(Qt.ItemDataRole.UserRole, option["level"])
+                self.quote_options_table.setItem(row, column, item)
+        if result["options"]:
+            self.quote_options_table.selectRow(0)
+        self.statusBar().showMessage("三档方案仅为预览，选择并应用后才会保存配置和报价版本")
+
+    def _show_selected_quote_option(self) -> None:
+        row = self.quote_options_table.currentRow()
+        if row < 0 or self.workspace.quote_options is None:
+            self.apply_quote_option_button.setEnabled(False)
+            self.accept_budget_conflict_checkbox.setEnabled(False)
+            return
+        level = self.quote_options_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        option = next(
+            item
+            for item in self.workspace.quote_options["options"]
+            if item["level"] == level
+        )
+        changes = option["changes"]
+        details = [
+            f"{change['component_name']}：{change['field_label']} {change['from']} → {change['to']}。"
+            f"{change['reason']}"
+            for change in changes
+        ]
+        if not details:
+            details.append("此方案未改动当前规格。可以继续比较金额或保留当前配置。")
+        if option.get("budget_message"):
+            details.append(f"预算提醒：{option['budget_message']}。")
+        self.quote_option_details.setPlainText("\n".join(details))
+        conflict = option.get("budget_conflict", False)
+        self.accept_budget_conflict_checkbox.setEnabled(conflict)
+        if not conflict:
+            self.accept_budget_conflict_checkbox.setChecked(False)
+        self.apply_quote_option_button.setEnabled(True)
+
+    def _apply_selected_quote_option(self) -> None:
+        row = self.quote_options_table.currentRow()
+        if row < 0 or self.workspace.quote_options is None:
+            self.statusBar().showMessage("请先预览并选择一个方案")
+            return
+        level = self.quote_options_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
+        option = next(
+            item
+            for item in self.workspace.quote_options["options"]
+            if item["level"] == level
+        )
+        accept_budget_conflict = self.accept_budget_conflict_checkbox.isChecked()
+        if option.get("budget_conflict") and not accept_budget_conflict:
+            self.statusBar().showMessage("超出预算时请勾选确认后再应用方案")
+            return
+        try:
+            quote = self.workspace.apply_quote_option(level, accept_budget_conflict)
+        except ApiError as error:
+            if error.code in {
+                "project_version_conflict",
+                "quote_blocked",
+                "quote_rule_version_conflict",
+            }:
+                self.workspace.clear_quote_options()
+                self.quote_options_table.setRowCount(0)
+                self.quote_option_details.clear()
+                self.apply_quote_option_button.setEnabled(False)
+                self.accept_budget_conflict_checkbox.setChecked(False)
+                self.accept_budget_conflict_checkbox.setEnabled(False)
+                self.workspace.reload_current_project()
+                self._show_bom(self.workspace.bom)
+                self._show_quotes()
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self.quote_options_table.setRowCount(0)
+        self.quote_option_details.clear()
+        self.accept_budget_conflict_checkbox.setChecked(False)
+        self.accept_budget_conflict_checkbox.setEnabled(False)
+        self.apply_quote_option_button.setEnabled(False)
+        self._show_bom(self.workspace.bom)
+        self._refresh_changes()
+        self._show_quotes()
+        self.statusBar().showMessage(
+            f"已应用{option['label']}方案并保存规则 {quote['rule_version']} 报价，可在变更记录中撤销"
+        )
+
+    def _read_option_budget(self) -> int | None:
+        value = self.option_budget_input.text().strip()
+        if not value:
+            return None
+        try:
+            amount = Decimal(value)
+        except InvalidOperation as error:
+            raise ValueError("预算应为人民币金额") from error
+        if not amount.is_finite() or amount <= 0 or amount * 100 != (amount * 100).to_integral_value():
+            raise ValueError("预算须为正数且最多保留两位小数")
+        return int(amount * 100)
+
+    def _selected_hard_constraints(self) -> dict[str, dict[str, object]]:
+        constraints: dict[str, dict[str, object]] = {}
+        for row in range(self.option_constraints_table.rowCount()):
+            checkbox = self.option_constraints_table.item(row, 4)
+            if checkbox is None or checkbox.checkState() != Qt.CheckState.Checked:
+                continue
+            entry_id = self.option_constraints_table.item(row, 0).text()
+            field = self.option_constraints_table.item(row, 2).data(Qt.ItemDataRole.UserRole)
+            value = self.option_constraints_table.item(row, 3).data(Qt.ItemDataRole.UserRole)
+            constraints.setdefault(entry_id, {})[field] = value
+        return constraints
 
     def _show_quotes(self) -> None:
         quote_state = self.workspace.quote_state
@@ -762,6 +990,44 @@ class WorkbenchWindow(QMainWindow):
             self.component_specifications_input.clear()
             self.component_attributes_input.clear()
             self.component_category.setEnabled(True)
+        self._show_option_constraints(bom)
+
+    def _show_option_constraints(self, bom: dict) -> None:
+        constraints = self.option_constraints_table
+        constraints.setRowCount(0)
+        content = (
+            self.workspace.current_project.get("content", {})
+            if self.workspace.current_project is not None
+            else {}
+        )
+        stored_constraints = content.get("hard_constraints", {})
+        for component in bom["items"]:
+            for field, value in component.get("specifications", {}).items():
+                if value is None or value == "":
+                    continue
+                row = constraints.rowCount()
+                constraints.insertRow(row)
+                constraints.setItem(row, 0, QTableWidgetItem(component["entry_id"]))
+                constraints.setItem(row, 1, QTableWidgetItem(component["name"]))
+                field_item = QTableWidgetItem(
+                    self.specification_labels.get(field, field)
+                )
+                field_item.setData(Qt.ItemDataRole.UserRole, field)
+                constraints.setItem(row, 2, field_item)
+                value_item = QTableWidgetItem(str(value))
+                value_item.setData(Qt.ItemDataRole.UserRole, value)
+                constraints.setItem(row, 3, value_item)
+                hard_item = QTableWidgetItem()
+                hard_item.setFlags(
+                    hard_item.flags() | Qt.ItemFlag.ItemIsUserCheckable
+                )
+                locked_value = stored_constraints.get(component["entry_id"], {}).get(field)
+                lock_is_current = locked_value == value
+                hard_item.setCheckState(
+                    Qt.CheckState.Checked if lock_is_current else Qt.CheckState.Unchecked
+                )
+                hard_item.setText("锁定")
+                constraints.setItem(row, 4, hard_item)
 
     def _load_selected_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -843,6 +1109,8 @@ def _error_message(error: ApiError) -> str:
         return "报价阻塞字段尚未补齐，请检查报价页提示。"
     if error.code == "project_version_conflict":
         return "配置已发生变化，请重新预览报价。"
+    if error.code == "quote_rule_version_conflict":
+        return "报价规则已更新，请重新预览三档方案。"
     if error.code == "network_unavailable":
         return "连接暂不可用，报价结果未确认。可以重试同一操作。"
     return f"服务端拒绝了请求（{error.code}，HTTP {error.status_code}）。"

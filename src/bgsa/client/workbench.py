@@ -27,6 +27,8 @@ class ProjectWorkspace:
         self.quote_preview: dict[str, Any] | None = None
         self._quote_operation_id: str | None = None
         self._quote_step_id: str | None = None
+        self.quote_options: dict[str, Any] | None = None
+        self._quote_option_operation_ids: dict[str, tuple[str, str]] = {}
         self.chat_messages: list[dict[str, Any]] = []
         self._pending_chat: tuple[str, str, str, str, int] | None = None
 
@@ -87,6 +89,8 @@ class ProjectWorkspace:
             self.quote_preview = None
             self._quote_operation_id = None
             self._quote_step_id = None
+            self.quote_options = None
+            self._quote_option_operation_ids = {}
             self.chat_messages = []
         else:
             self.bom = self.api.get_bom(self.current_project["project_id"])
@@ -153,6 +157,8 @@ class ProjectWorkspace:
         self.quote_preview = None
         self._quote_operation_id = None
         self._quote_step_id = None
+        self.quote_options = None
+        self._quote_option_operation_ids = {}
         return self.quote_state
 
     def preview_quote(self) -> dict[str, Any]:
@@ -187,6 +193,67 @@ class ProjectWorkspace:
         self.quote_preview = None
         self._quote_operation_id = None
         self._quote_step_id = None
+        return quote
+
+    def preview_quote_options(
+        self,
+        hard_constraints: dict[str, dict[str, Any]],
+        budget_total_fen: int | None = None,
+    ) -> dict[str, Any]:
+        if self.current_project is None:
+            raise RuntimeError("No configuration project is selected")
+        project_id = self.current_project["project_id"]
+        self.quote_options = None
+        self._quote_option_operation_ids = {}
+        self.current_project = self.api.get_project(project_id)
+        options = self.api.preview_quote_options(
+            project_id,
+            self.current_project["version"],
+            hard_constraints,
+            budget_total_fen,
+        )
+        options["hard_constraints"] = hard_constraints
+        self.quote_options = options
+        self._quote_option_operation_ids = {
+            option["level"]: (str(uuid4()), str(uuid4()))
+            for option in options["options"]
+        }
+        return options
+
+    def clear_quote_options(self) -> None:
+        self.quote_options = None
+        self._quote_option_operation_ids = {}
+
+    def apply_quote_option(
+        self, level: str, accept_budget_conflict: bool = False
+    ) -> dict[str, Any]:
+        if self.current_project is None or self.quote_options is None:
+            raise RuntimeError("Quote options must be previewed before applying one")
+        option_ids = self._quote_option_operation_ids.get(level)
+        if option_ids is None:
+            raise RuntimeError("The selected quote option has no operation identifiers")
+        selected_option = next(
+            (item for item in self.quote_options["options"] if item["level"] == level), None
+        )
+        if selected_option is None:
+            raise ValueError("Unknown quote option")
+        project_id = self.current_project["project_id"]
+        quote = self.api.apply_quote_option(
+            project_id,
+            level,
+            self.quote_options["rule_version"],
+            self.quote_options["project_version"],
+            self.quote_options.get("hard_constraints", {}),
+            selected_option.get("budget_total_fen"),
+            accept_budget_conflict,
+            *option_ids,
+        )
+        self.current_project = self.api.get_project(project_id)
+        self.bom = self.api.get_bom(project_id)
+        self.quote_state = self.api.get_quotes(project_id)
+        self.quote_options = None
+        self._quote_option_operation_ids = {}
+        self.refresh_projects()
         return quote
 
     def update_production_set_count(
