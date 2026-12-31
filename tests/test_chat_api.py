@@ -75,7 +75,12 @@ def test_prompt_and_quote_schema_cover_explicit_cost_impact_requests():
     assert "降低成本" in SYSTEM_PROMPT
     assert "preview_quote" in SYSTEM_PROMPT
     assert "未要求的可选" in SYSTEM_PROMPT
-    assert "成本变化" in preview_quote["description"]
+    assert "预览变更前报价" in SYSTEM_PROMPT
+    assert "四步内完成" in SYSTEM_PROMPT
+    assert "报价预览是只读操作" in SYSTEM_PROMPT
+    assert "对比成本" in preview_quote["description"]
+    assert "变更前配置" in preview_quote["description"]
+    assert "预览本身不授权" in preview_quote["description"]
     assert "模型不得估算、代算或保证金额变化" in preview_quote["description"]
 
 
