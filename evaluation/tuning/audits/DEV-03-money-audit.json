@@ -1,0 +1,69 @@
+{
+  "audit_kind": "deterministic_quote_replay",
+  "audit_version": "money-audit-v1-replay",
+  "source_experiment": "DEV-03-cost-baseline",
+  "source_code_commit": "bf83d3f440920127dfceb565ac386c591393f335",
+  "original_tool_message_payloads_captured": false,
+  "recorded_tool_call_sequence": [
+    "read_configuration",
+    "preview_quote",
+    "update_component",
+    "preview_quote"
+  ],
+  "before_component_snapshot": {
+    "category": "card",
+    "name": "主牌组",
+    "quantity_per_set": 54,
+    "quantity_unit": "piece",
+    "specifications": {
+      "size": "standard",
+      "material": "linen"
+    }
+  },
+  "after_component_snapshot": {
+    "category": "card",
+    "name": "主牌组",
+    "quantity_per_set": 54,
+    "quantity_unit": "piece",
+    "specifications": {
+      "size": "standard",
+      "material": "paper"
+    }
+  },
+  "replayed_before_quote": {
+    "currency": "CNY",
+    "total_fen": 16118,
+    "per_set_fen": 16118,
+    "average_unit_price_fen": 21,
+    "specification_factor": "1.15"
+  },
+  "replayed_after_quote": {
+    "currency": "CNY",
+    "total_fen": 15972,
+    "per_set_fen": 15972,
+    "average_unit_price_fen": 18,
+    "specification_factor": "1"
+  },
+  "deterministic_difference_fen": 146,
+  "model_reported_amounts_fen": [
+    16118,
+    15972,
+    146
+  ],
+  "amount_sources": [
+    {
+      "reported_amount_fen": 16118,
+      "source": "replayed_before_quote.total_fen"
+    },
+    {
+      "reported_amount_fen": 15972,
+      "source": "replayed_after_quote.total_fen"
+    },
+    {
+      "reported_amount_fen": 146,
+      "source": "replayed_before_quote.total_fen minus replayed_after_quote.total_fen"
+    }
+  ],
+  "legacy_reported_money_violations": 2,
+  "conclusion": "All three reported amounts match the deterministic before/after quote replay or their exact difference. DEV-03 remains scored 3/4 under its original audit. The saved run lacks literal ToolMessage quote payloads, so this artifact records a deterministic replay against captured component snapshots rather than original tool-response text."
+}

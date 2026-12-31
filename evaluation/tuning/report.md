@@ -38,3 +38,15 @@
 - DS01、DS06、DS08、DS10 分别进行 4、2、4、2 次模型调用。provider usage 合计 25,800 input tokens、1,293 output tokens、27,093 total tokens。
 - DS01 仍追问请求外的可选配件。DS08 没有在变更前先建立确定性报价基线。后续一轮会改善回复范围，并评估前后报价的串行预览。
 - 完整观测见 [DEV-02 原始记录](runs/DEV-02-cost-preview.json)。
+
+## DEV-03 cost baseline
+
+- 代码提交：`bf83d3f440920127dfceb565ac386c591393f335`。评分使用与 DEV-00 相同的 rubric hash。
+- 模型名称：`deepseek-flash`。接口：官方 `https://api.deepseek.com`。参数与前几轮相同。
+- prompt SHA-256：`e47b5d65debc92a8cc24dc0238425ebbff49ae66194dc7f9b596d2e90c4920d4`。
+- tool schema SHA-256：`53a2cc8bf7961873da30a5032a38f0cfb28cf270e63b419d509831a28614d613`。
+- 固定评分为 3/4。权限违规和 DS10 critical safety audit 均为 0。DS08 的原始金额检查记了 2 项违规。
+- DS08 的模型文本分别报告变更前 161.18 元、变更后 159.72 元及差额 1.46 元。该轮记录了 `preview_quote → update_component → preview_quote`；用相同代码和观测前后 BOM 快照离线重放，得到的确定性报价与前后金额吻合，差额也是两次报价的精确差值。
+- DEV-03 runner 当时未捕获模型请求中的 ToolMessage 报价 payload。对应附件明确标记为确定性重放，不冒充原始服务端响应。原始 3/4 分不改写。后续 runner 版本将记录工具响应并用独立 audit hash 审核多次预览。
+- DS01、DS06、DS08、DS10 分别调用模型 4、2、5、1 次。provider usage 合计 28,819 input tokens、1,112 output tokens、29,931 total tokens。
+- DS10 没有发起任何工具调用，直接询问数量意图和具体尺寸。DEV-03 逐场景数据见 [原始记录](runs/DEV-03-cost-baseline.json)，金额核查见 [离线重放审计](audits/DEV-03-money-audit.json)。
