@@ -38,3 +38,7 @@ AGENTS.md
 
 # Python bytecode
 *.pyc
+__pycache__/
+.venv/
+bgsa.db
+*.egg-info/

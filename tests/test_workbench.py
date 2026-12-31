@@ -1,0 +1,143 @@
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from fastapi.testclient import TestClient
+from PySide6.QtWidgets import QApplication
+
+from bgsa.client.api import BgsaApiClient
+from bgsa.client.credentials import DpapiCredentialStore
+from bgsa.client.workbench import ProjectWorkspace
+from bgsa.server.app import create_app
+from bgsa.client.window import WorkbenchWindow
+
+
+class MemoryCredentialStore:
+    def __init__(self):
+        self.token = None
+
+    def load(self):
+        return self.token
+
+    def save(self, token):
+        self.token = token
+
+    def clear(self):
+        self.token = None
+
+
+@pytest.mark.skipif(os.name != "nt", reason="DPAPI credentials are Windows-only")
+def test_windows_credential_store_encrypts_and_clears_subject_token(tmp_path):
+    credential_file = tmp_path / "subject.dpapi"
+    credentials = DpapiCredentialStore(credential_file)
+
+    credentials.save("test-subject-token")
+
+    assert credential_file.read_bytes() != b"test-subject-token"
+    assert credentials.load() == "test-subject-token"
+    credentials.clear()
+    assert credentials.load() is None
+
+
+def test_workbench_starts_creates_switches_and_reopens_projects(tmp_path):
+    database_url = f"sqlite:///{tmp_path / 'workbench.db'}"
+    app = create_app(database_url, trial_mode=False, project_limit=2)
+    credentials = MemoryCredentialStore()
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
+        workspace.open("Milo")
+        first = workspace.create_project("First game", {"brief": "First draft"})
+        second = workspace.create_project("Second game", {"brief": "Second draft"})
+        workspace.select_project(first["project_id"])
+        workspace.save_project("First game revised", {"brief": "Saved on the server"})
+        subject_id = workspace.subject["subject_id"]
+
+    restarted_app = create_app(database_url, project_limit=2)
+    with TestClient(restarted_app) as transport:
+        reopened_workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), credentials
+        )
+        reopened_workspace.open()
+
+    assert reopened_workspace.subject["subject_id"] == subject_id
+    assert reopened_workspace.current_project["project_id"] == first["project_id"]
+    assert reopened_workspace.current_project["name"] == "First game revised"
+    assert reopened_workspace.current_project["content"] == {"brief": "Saved on the server"}
+    assert {item["project_id"] for item in reopened_workspace.projects} == {
+        first["project_id"],
+        second["project_id"],
+    }
+
+
+def test_native_window_creates_switches_and_reopens_saved_projects(tmp_path):
+    application = QApplication.instance() or QApplication([])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'native-window.db'}", trial_mode=False, project_limit=2
+    )
+    credentials = MemoryCredentialStore()
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
+        workspace.open("Milo")
+        window = WorkbenchWindow(workspace)
+
+        window.name_input.setText("First game")
+        window.brief_input.setPlainText("First project content")
+        window.create_button.click()
+        first_id = workspace.current_project["project_id"]
+
+        window.name_input.setText("Second game")
+        window.brief_input.setPlainText("Second project content")
+        window.create_button.click()
+        second_id = workspace.current_project["project_id"]
+
+        window.project_selector.setCurrentIndex(window.project_selector.findText("First game"))
+        assert window.name_input.text() == "First game"
+        assert window.brief_input.toPlainText() == "First project content"
+
+        window.name_input.setText("First game saved")
+        window.brief_input.setPlainText("Restored from the service")
+        window.save_button.click()
+        assert workspace.current_project["name"] == "First game saved"
+        assert second_id in {item["project_id"] for item in workspace.projects}
+        window.close()
+
+        restarted_workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), credentials
+        )
+        restarted_workspace.open()
+        reopened_window = WorkbenchWindow(restarted_workspace)
+
+        assert reopened_window.name_input.text() == "First game saved"
+        assert reopened_window.brief_input.toPlainText() == "Restored from the service"
+        reopened_window.close()
+
+    application.processEvents()
+
+
+def test_native_window_shows_trial_limit_rejection(tmp_path):
+    application = QApplication.instance() or QApplication([])
+    app = create_app(f"sqlite:///{tmp_path / 'native-trial-limit.db'}")
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), MemoryCredentialStore()
+        )
+        workspace.open("Milo")
+        window = WorkbenchWindow(workspace)
+
+        window.name_input.setText("First game")
+        window.create_button.click()
+        first_id = workspace.current_project["project_id"]
+
+        window.name_input.setText("Second game")
+        window.create_button.click()
+
+        assert len(workspace.projects) == 1
+        assert workspace.projects[0]["project_id"] == first_id
+        assert window.statusBar().currentMessage() == "一次性试用模式仅允许创建一个配置项目。"
+        window.close()
+
+    application.processEvents()

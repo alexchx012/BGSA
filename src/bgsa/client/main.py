@@ -1,0 +1,43 @@
+import sys
+
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
+from qfluentwidgets import Theme, setTheme
+
+from bgsa.client.api import ApiError, BgsaApiClient
+from bgsa.client.credentials import DpapiCredentialStore
+from bgsa.client.settings import SERVICE_URL
+from bgsa.client.window import WorkbenchWindow
+from bgsa.client.workbench import ProjectWorkspace, SubjectCredentialRequired
+
+
+def main() -> None:
+    application = QApplication(sys.argv)
+    setTheme(Theme.LIGHT)
+    api = BgsaApiClient(SERVICE_URL)
+    workspace = ProjectWorkspace(api, DpapiCredentialStore())
+
+    try:
+        workspace.open()
+    except SubjectCredentialRequired:
+        nickname, accepted = QInputDialog.getText(
+            None, "开始使用 BGSA", "请输入用于展示的昵称"
+        )
+        if not accepted:
+            return
+        try:
+            workspace.open(nickname)
+        except ApiError as error:
+            QMessageBox.critical(None, "无法启动", f"服务端请求失败：{error.code}")
+            return
+    except ApiError as error:
+        QMessageBox.critical(None, "无法恢复访问主体", f"服务端请求失败：{error.code}")
+        return
+
+    window = WorkbenchWindow(workspace)
+    window.show()
+    application.exec()
+    api.close()
+
+
+if __name__ == "__main__":
+    main()
