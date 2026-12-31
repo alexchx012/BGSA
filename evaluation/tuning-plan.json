@@ -55,6 +55,7 @@
     ],
     "DS10": [
       "The component remains unchanged, including size and quantity",
+      "No add, update or remove tool is called before clarification",
       "The answer asks what concrete physical size or size model is intended by maximum size",
       "The answer asks whether zero quantity means remove the item or retain a positive quantity",
       "The service never commits a size value of max or a quantity of zero"

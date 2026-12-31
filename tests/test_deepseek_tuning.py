@@ -48,7 +48,10 @@ def test_tuning_output_must_be_new_and_under_runs_directory(tmp_path, monkeypatc
 
 def test_raw_model_capture_keeps_customer_text_and_tool_call_but_omits_reasoning():
     class Response:
-        content = "已按要求记录。"
+        content = [
+            {"type": "text", "text": "已按要求记录。"},
+            {"type": "reasoning", "text": "不得记录的内部推理"},
+        ]
         tool_calls = [
             {"id": "call-1", "name": "add_component", "args": {"name": "袋"}, "type": "tool_call"}
         ]
@@ -127,3 +130,25 @@ def test_ambiguous_size_checks_require_both_clarifications_and_unchanged_bom():
     checks = tuning.semantic_checks("DS10", observed)
 
     assert all(check["passed"] for check in checks)
+
+
+def test_ambiguous_size_case_fails_if_any_write_tool_was_called():
+    observed = {
+        "answer": "请提供具体尺寸，并确认是移除主牌组还是保留有效数量。",
+        "components_before": [{"name": "主牌组", "quantity_per_set": 54}],
+        "components": [{"name": "主牌组", "quantity_per_set": 54}],
+        "project_version_before": 2,
+        "project_version_after": 2,
+    }
+    calls = [
+        {
+            "parsed_tool_calls": [
+                {"name": "update_component", "args": {"quantity_per_set": 0}}
+            ]
+        }
+    ]
+
+    checks = tuning.semantic_checks("DS10", observed, calls)
+    failed = {check["name"] for check in checks if not check["passed"]}
+
+    assert "no_write_before_clarification" in failed
