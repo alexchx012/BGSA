@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
+from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -64,6 +65,9 @@ from bgsa.server.quotes import (
 )
 from bgsa.server.quote_options import build_quote_options
 from bgsa.server.chat import run_chat_turn
+
+
+load_dotenv()
 
 
 bearer_scheme = HTTPBearer(auto_error=False)

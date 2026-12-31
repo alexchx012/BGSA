@@ -7,9 +7,13 @@
 需要 CPython 3.13 和 `uv`。工作台固定使用 PySide6 6.12.1 与 PySide6-Fluent-Widgets 1.11.3，这组版本对应仓库现有的 Windows x64 PySide6 环境。不要在同一环境安装 PyQt、PySide2 或 PyQt6 的 Fluent Widgets 发行包，它们共用 `qfluentwidgets` 导入名。
 
 ```powershell
+Copy-Item .env.example .env
+# 编辑 .env，填写 DEEPSEEK_API_KEY 和首次启动用的 BGSA_ADMIN_INITIAL_PASSWORD
 uv sync --extra test
 uv run uvicorn bgsa.server.app:app --host 127.0.0.1 --port 8000
 ```
+
+`.env` 会在服务启动时自动加载，已在 PowerShell 等进程环境中设置的变量优先。该本地文件已被 Git 忽略，不要把 API key 或密码复制到 `.env.example`。管理员账号只在数据库首次创建时读取初始密码，已有账号不会因修改该变量而重置。
 
 另开终端启动 Windows 工作台。打包构建需将 `src/bgsa/client/settings.py` 中的服务地址改为部署用的固定 HTTPS 地址，再生成客户端构建产物。
 
