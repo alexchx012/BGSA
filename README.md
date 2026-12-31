@@ -49,7 +49,7 @@ npm run dev
 
 访问 `http://localhost:5173`。执行 `npm run build` 后，FastAPI 会在存在 `admin-web/dist` 时提供构建好的管理页面。客户访问密钥只在签发或重新发放的响应中显示。客户工作台可用一次性密码输入将密钥兑换为访问会话，只有会话凭证会保存到 Windows DPAPI 中。
 
-工作台不提供服务地址编辑或多服务切换。源码中的地址固定为本地开发 API，部署构建时需要写入实际 HTTPS 地址。
+工作台不提供服务地址编辑或多服务切换。开发环境默认连接本地 API。云端部署和 Windows 客户端构建见 [部署与打包](docs/deployment-and-packaging.md)。
 
 ### 标准配件报价
 

@@ -27,6 +27,7 @@ from qfluentwidgets import (
 )
 
 from bgsa.client.api import ApiError
+from bgsa.client.settings import CLIENT_VERSION, TEST_BUILD_LABEL
 from bgsa.client.workbench import ProjectWorkspace
 
 
@@ -61,7 +62,7 @@ class WorkbenchWindow(QMainWindow):
         self.workspace = workspace
         self._loading_form = False
         self.project_ids: list[str] = []
-        self.setWindowTitle("BGSA 桌游配置助手 · 测试版")
+        self.setWindowTitle(f"BGSA 桌游配置助手 · v{CLIENT_VERSION} · {TEST_BUILD_LABEL}")
         self.resize(980, 680)
         self._build_toolbar()
         self._build_pages()
@@ -110,7 +111,7 @@ class WorkbenchWindow(QMainWindow):
         self.pages.addTab(self._build_quote_page(), "报价与历史")
         layout.addWidget(self.pages)
         self.setCentralWidget(host)
-        self.statusBar().showMessage("已连接 · 测试版")
+        self.statusBar().showMessage(f"已连接 · {TEST_BUILD_LABEL}")
 
     def _connect_local_draft_signals(self) -> None:
         for widget in (
@@ -442,7 +443,7 @@ class WorkbenchWindow(QMainWindow):
                 "当前访问会话已失效，所有写入已暂停。请重新授权后继续。"
             )
         else:
-            self.connection_status_label.setText("已连接 · 测试版")
+            self.connection_status_label.setText(f"已连接 · {TEST_BUILD_LABEL}")
         self.preview_options_button.setEnabled(has_project and writable)
         self.confirm_quote_button.setEnabled(False)
         self._show_bom(self.workspace.bom)

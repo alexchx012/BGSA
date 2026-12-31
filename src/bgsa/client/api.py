@@ -3,6 +3,9 @@ from uuid import uuid4
 
 import httpx
 
+from bgsa.api_contract import CLIENT_API_VERSION_HEADER
+from bgsa.client.settings import CLIENT_API_VERSION
+
 
 class ApiError(RuntimeError):
     def __init__(self, status_code: int, code: str, detail: dict[str, Any] | None = None):
@@ -13,13 +16,20 @@ class ApiError(RuntimeError):
 
 
 class BgsaApiClient:
-    def __init__(self, base_url: str, transport: Any | None = None):
+    def __init__(
+        self,
+        base_url: str,
+        transport: Any | None = None,
+        client_api_version: int = CLIENT_API_VERSION,
+    ):
         self.access_token: str | None = None
         self.api_compatible: bool | None = None
+        self.client_api_version = client_api_version
         self._transport = transport or httpx.Client(base_url=base_url.rstrip("/"), timeout=15)
         self._owns_transport = transport is None
 
     def check_compatibility(self, client_api_version: int) -> dict[str, Any]:
+        self.client_api_version = client_api_version
         try:
             version = self._request("GET", "/version")
         except ApiError as error:
@@ -265,6 +275,8 @@ class BgsaApiClient:
         if method in {"POST", "PATCH", "PUT", "DELETE"} and self.api_compatible is False:
             raise ApiError(426, "client_api_incompatible")
         headers = {}
+        if method in {"POST", "PATCH", "PUT", "DELETE"}:
+            headers[CLIENT_API_VERSION_HEADER] = str(self.client_api_version)
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"
         if method in {"POST", "PATCH", "PUT", "DELETE"}:
@@ -293,6 +305,8 @@ class BgsaApiClient:
                 code = "request_failed"
             if response.status_code >= 500:
                 code = "service_unavailable"
+            if response.status_code == 426 and code == "client_api_incompatible":
+                self.api_compatible = False
             raise ApiError(response.status_code, code, detail)
         if response.status_code == 204:
             return None

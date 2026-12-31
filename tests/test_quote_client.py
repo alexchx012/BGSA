@@ -18,6 +18,7 @@ def test_quote_confirmation_sends_expected_version_and_stable_write_headers():
     assert transport.payload == {"expected_version": 4}
     assert transport.headers == {
         "Authorization": "Bearer subject-token",
+        "X-Client-API-Version": "1",
         "X-Operation-Id": "operation-1",
         "Idempotency-Key": "step-1",
     }

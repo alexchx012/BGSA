@@ -24,6 +24,7 @@ def test_chat_request_sends_version_and_operation_headers():
     assert transport.payload == {"message": "Add a card deck", "expected_version": 4}
     assert transport.headers == {
         "Authorization": "Bearer subject-token",
+        "X-Client-API-Version": "1",
         "X-Operation-Id": "op-1",
         "Idempotency-Key": "step-1",
     }
