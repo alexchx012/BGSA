@@ -1,0 +1,229 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from bgsa.server.app import create_app
+
+
+def test_quote_preview_reports_blockers_without_saving_or_advancing_project(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'blocked-quote.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        headers, project = _create_project(client)
+        version = _add_component(
+            client,
+            project["project_id"],
+            headers,
+            project["version"],
+            "card",
+            "Incomplete deck",
+            {},
+        )
+        preview = client.post(
+            f"/projects/{project['project_id']}/quotes/preview",
+            headers=headers,
+            json={"expected_version": version},
+        )
+        quotes = client.get(f"/projects/{project['project_id']}/quotes", headers=headers).json()
+        latest_project = client.get(
+            f"/projects/{project['project_id']}", headers=headers
+        ).json()
+
+    assert preview.status_code == 422
+    assert preview.json()["detail"]["code"] == "quote_blocked"
+    assert [item["field"] for item in preview.json()["detail"]["blocking_fields"]] == [
+        "size",
+        "material",
+    ]
+    assert quotes["history"] == []
+    assert quotes["current_quote"] is None
+    assert quotes["needs_recalculation"] is True
+    assert latest_project["version"] == version
+
+
+def test_quote_preview_confirmation_and_recalculation_keep_history(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'quote-history.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        headers, project = _create_project(client)
+        version = _add_component(
+            client,
+            project["project_id"],
+            headers,
+            project["version"],
+            "card",
+            "Character deck",
+            {"size": "standard", "material": "linen"},
+        )
+        first_preview_version = version
+
+        first_preview = client.post(
+            f"/projects/{project['project_id']}/quotes/preview",
+            headers=headers,
+            json={"expected_version": version},
+        )
+        quote_state_before_save = client.get(
+            f"/projects/{project['project_id']}/quotes", headers=headers
+        ).json()
+        first_quote, version = _confirm_quote(
+            client, project["project_id"], headers, version, "quote-1", "step-1"
+        )
+        duplicate_quote = client.post(
+            f"/projects/{project['project_id']}/quotes",
+            headers={**headers, **_write_headers("quote-1", "step-1")},
+            json={"expected_version": version - 1},
+        )
+
+        version = _update_production_count(
+            client, project["project_id"], headers, version, 2000
+        )
+        stale_history = client.get(
+            f"/projects/{project['project_id']}/quotes", headers=headers
+        ).json()
+        second_preview = client.post(
+            f"/projects/{project['project_id']}/quotes/preview",
+            headers=headers,
+            json={"expected_version": version},
+        )
+        second_quote, _ = _confirm_quote(
+            client, project["project_id"], headers, version, "quote-2", "step-2"
+        )
+        final_quotes = client.get(
+            f"/projects/{project['project_id']}/quotes", headers=headers
+        ).json()
+
+    assert first_preview.status_code == 200
+    preview = first_preview.json()
+    assert preview["is_preview"] is True
+    assert preview["project_version"] == first_preview_version
+    assert preview["total_fen"] > 0
+    assert preview["line_items"][0]["assumptions"][0]["field"] == "finish"
+    assert quote_state_before_save["history"] == []
+
+    assert first_quote.status_code == 201
+    assert first_quote.json()["rule_version"] == "simulated-v1"
+    assert first_quote.json()["currency"] == "CNY"
+    assert first_quote.json()["input_snapshot"]["production_set_count"] == 1
+    assert duplicate_quote.status_code == 201
+    assert duplicate_quote.json()["quote_id"] == first_quote.json()["quote_id"]
+
+    assert stale_history["current_quote"] is None
+    assert stale_history["history"][0]["is_current"] is False
+    assert stale_history["needs_recalculation"] is True
+    assert second_preview.status_code == 200
+    assert second_quote.status_code == 201
+    assert second_quote.json()["input_snapshot"]["production_set_count"] == 2000
+    assert second_quote.json()["total_fen"] > first_quote.json()["total_fen"]
+    assert second_quote.json()["per_set_fen"] < first_quote.json()["per_set_fen"]
+    assert len(final_quotes["history"]) == 2
+    assert final_quotes["current_quote"]["quote_id"] == second_quote.json()["quote_id"]
+    assert final_quotes["history"][0]["is_current"] is True
+
+
+def test_quote_creation_rejects_reused_idempotency_key_with_different_payload(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'quote-idempotency.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        headers, project = _create_project(client)
+        version = _add_component(
+            client,
+            project["project_id"],
+            headers,
+            project["version"],
+            "card",
+            "Character deck",
+            {"size": "standard", "material": "paper"},
+        )
+        first_quote, version = _confirm_quote(
+            client, project["project_id"], headers, version, "reuse-op", "reuse-step"
+        )
+        conflict = client.post(
+            f"/projects/{project['project_id']}/quotes",
+            headers={**headers, **_write_headers("reuse-op", "reuse-step")},
+            json={"expected_version": version},
+        )
+        quotes = client.get(f"/projects/{project['project_id']}/quotes", headers=headers).json()
+
+    assert first_quote.status_code == 201
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["code"] == "idempotency_conflict"
+    assert len(quotes["history"]) == 1
+
+
+def _create_project(client: TestClient) -> tuple[dict, dict]:
+    session = client.post("/auth/session", json={"nickname": "Milo"}).json()
+    headers = {"Authorization": f"Bearer {session['access_token']}"}
+    project = client.post(
+        "/projects",
+        headers={**headers, **_write_headers()},
+        json={"name": "Quote project"},
+    ).json()
+    return headers, project
+
+
+def _add_component(
+    client: TestClient,
+    project_id: str,
+    headers: dict,
+    expected_version: int,
+    category: str,
+    name: str,
+    specifications: dict,
+) -> int:
+    response = client.post(
+        f"/projects/{project_id}/components",
+        headers={**headers, **_write_headers()},
+        json={
+            "expected_version": expected_version,
+            "category": category,
+            "name": name,
+            "quantity_per_set": 1,
+            "specifications": specifications,
+        },
+    )
+    assert response.status_code == 201
+    return client.get(f"/projects/{project_id}/bom", headers=headers).json()["project_version"]
+
+
+def _update_production_count(
+    client: TestClient,
+    project_id: str,
+    headers: dict,
+    expected_version: int,
+    production_set_count: int,
+) -> int:
+    response = client.patch(
+        f"/projects/{project_id}/bom",
+        headers={**headers, **_write_headers()},
+        json={
+            "expected_version": expected_version,
+            "production_set_count": production_set_count,
+        },
+    )
+    assert response.status_code == 200
+    return response.json()["project_version"]
+
+
+def _confirm_quote(
+    client: TestClient,
+    project_id: str,
+    headers: dict,
+    expected_version: int,
+    operation_id: str | None = None,
+    step_id: str | None = None,
+) -> tuple:
+    operation_id = operation_id or str(uuid4())
+    step_id = step_id or str(uuid4())
+    response = client.post(
+        f"/projects/{project_id}/quotes",
+        headers={**headers, **_write_headers(operation_id, step_id)},
+        json={"expected_version": expected_version},
+    )
+    return response, response.json().get("project_version")
+
+
+def _write_headers(operation_id: str | None = None, step_id: str | None = None) -> dict:
+    return {
+        "X-Operation-Id": operation_id or str(uuid4()),
+        "Idempotency-Key": step_id or str(uuid4()),
+    }

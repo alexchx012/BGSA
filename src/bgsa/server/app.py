@@ -29,6 +29,7 @@ from bgsa.server.database import (
     CustomerSession,
     OperationReceipt,
     Project,
+    Quote,
     Subject,
     SubjectAccess,
     TrialPolicy,
@@ -43,6 +44,12 @@ from bgsa.server.bom import (
     ProductionSetUpdate,
     normalized_component,
     normalized_component_patch,
+)
+from bgsa.server.quotes import (
+    DEFAULT_RULE_VERSION,
+    calculate_quote,
+    quote_blockers,
+    quote_input_snapshot,
 )
 
 
@@ -82,6 +89,12 @@ class ProjectUpdate(BaseModel):
 
 
 class UndoRequest(BaseModel):
+    expected_version: int = Field(ge=1)
+
+
+class QuoteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     expected_version: int = Field(ge=1)
 
 
@@ -794,6 +807,160 @@ def create_app(
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         return JSONResponse(content=response, status_code=response_status)
 
+    @app.get("/projects/{project_id}/quotes")
+    def read_quotes(
+        project_id: str,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        bom = project_bom(project)
+        blocking_fields = quote_blockers(bom)
+        current_snapshot = quote_input_snapshot(bom)
+        content = project.content if isinstance(project.content, dict) else {}
+        current_quote_id = content.get("current_quote_id")
+        current_quote = session.get(Quote, current_quote_id) if current_quote_id else None
+        if (
+            current_quote is not None
+            and (
+                current_quote.project_id != project.id
+                or current_quote.rule_version != DEFAULT_RULE_VERSION
+                or current_quote.input_snapshot != current_snapshot
+                or blocking_fields
+            )
+        ):
+            current_quote = None
+
+        quote_history = session.scalars(
+            select(Quote)
+            .where(Quote.project_id == project.id)
+            .order_by(Quote.created_at.desc(), Quote.id.desc())
+        )
+        history = [
+            quote_view(quote, quote.id == (current_quote.id if current_quote else None))
+            for quote in quote_history
+        ]
+        current_view = quote_view(current_quote, True) if current_quote else None
+        return {
+            "project_version": project.version,
+            "current_quote": current_view,
+            "history": history,
+            "blocking_fields": blocking_fields,
+            "needs_recalculation": current_quote is None,
+        }
+
+    @app.post("/projects/{project_id}/quotes/preview")
+    def preview_quote(
+        project_id: str,
+        payload: QuoteRequest,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        if payload.expected_version != project.version:
+            proposed_snapshot = {
+                "name": project.name,
+                "content": project.content if isinstance(project.content, dict) else {},
+            }
+            raise build_version_conflict(
+                session, project, payload.expected_version, proposed_snapshot
+            )
+        bom = project_bom(project)
+        blockers = quote_blockers(bom)
+        if blockers:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_blocked", "blocking_fields": blockers},
+            )
+        quote = calculate_quote(bom)
+        return {**quote, "project_version": project.version, "is_preview": True}
+
+    @app.post("/projects/{project_id}/quotes")
+    def create_quote(
+        project_id: str,
+        payload: QuoteRequest,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        request_hash = request_fingerprint(
+            "POST",
+            f"/projects/{project_id}/quotes",
+            payload.expected_version,
+            payload.model_dump(),
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
+
+        if payload.expected_version != project.version:
+            proposed_snapshot = {
+                "name": project.name,
+                "content": project.content if isinstance(project.content, dict) else {},
+            }
+            raise build_version_conflict(
+                session, project, payload.expected_version, proposed_snapshot
+            )
+
+        bom = project_bom(project)
+        blockers = quote_blockers(bom)
+        if blockers:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_blocked", "blocking_fields": blockers},
+            )
+        calculated = calculate_quote(bom)
+        quote_id = str(uuid4())
+        created_at = utc_now()
+        new_content = dict(project.content) if isinstance(project.content, dict) else {}
+        new_content["current_quote_id"] = quote_id
+
+        def save_quote(session: Session, project_version: int) -> None:
+            session.add(
+                Quote(
+                    id=quote_id,
+                    project_id=project.id,
+                    project_version=project_version,
+                    rule_version=calculated["rule_version"],
+                    currency=calculated["currency"],
+                    total_fen=calculated["total_fen"],
+                    per_set_fen=calculated["per_set_fen"],
+                    input_snapshot=calculated["input_snapshot"],
+                    line_items=calculated["line_items"],
+                    created_at=created_at,
+                )
+            )
+
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=payload.expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=project.name,
+            new_content=new_content,
+            response_factory=lambda version: {
+                **calculated,
+                "quote_id": quote_id,
+                "created_at": created_at.isoformat(),
+                "project_version": version,
+                "is_current": True,
+            },
+            response_status=status.HTTP_201_CREATED,
+            extra_write=save_quote,
+        )
+        return JSONResponse(content=response, status_code=response_status)
+
     @app.get("/projects/{project_id}/changes")
     def list_project_changes(
         project_id: str,
@@ -1260,6 +1427,21 @@ def project_summary(project: Project) -> ProjectSummary:
 def project_view(project: Project) -> ProjectView:
     summary = project_summary(project)
     return ProjectView(**summary.model_dump(), content=project.content)
+
+
+def quote_view(quote: Quote, is_current: bool) -> dict[str, Any]:
+    return {
+        "quote_id": quote.id,
+        "project_version": quote.project_version,
+        "rule_version": quote.rule_version,
+        "currency": quote.currency,
+        "total_fen": quote.total_fen,
+        "per_set_fen": quote.per_set_fen,
+        "input_snapshot": quote.input_snapshot,
+        "line_items": quote.line_items,
+        "created_at": quote.created_at.isoformat(),
+        "is_current": is_current,
+    }
 
 
 def project_bom(project: Project) -> dict:

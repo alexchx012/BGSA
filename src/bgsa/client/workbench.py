@@ -1,4 +1,5 @@
 from typing import Any
+from uuid import uuid4
 
 from bgsa.client.api import BgsaApiClient
 from bgsa.client.credentials import SubjectCredentialStore
@@ -16,6 +17,15 @@ class ProjectWorkspace:
         self.projects: list[dict[str, Any]] = []
         self.current_project: dict[str, Any] | None = None
         self.bom: dict[str, Any] = {"production_set_count": 1, "items": []}
+        self.quote_state: dict[str, Any] = {
+            "current_quote": None,
+            "history": [],
+            "blocking_fields": [],
+            "needs_recalculation": True,
+        }
+        self.quote_preview: dict[str, Any] | None = None
+        self._quote_operation_id: str | None = None
+        self._quote_step_id: str | None = None
 
     def open(self, nickname: str | None = None, access_key: str | None = None) -> None:
         token = self.credentials.load()
@@ -63,10 +73,69 @@ class ProjectWorkspace:
     def reload_bom(self) -> dict[str, Any]:
         if self.current_project is None:
             self.bom = {"production_set_count": 1, "items": []}
+            self.quote_state = {
+                "current_quote": None,
+                "history": [],
+                "blocking_fields": [],
+                "needs_recalculation": True,
+            }
+            self.quote_preview = None
+            self._quote_operation_id = None
+            self._quote_step_id = None
         else:
             self.bom = self.api.get_bom(self.current_project["project_id"])
             self.current_project["version"] = self.bom["project_version"]
+            self.reload_quotes()
         return self.bom
+
+    def reload_quotes(self) -> dict[str, Any]:
+        if self.current_project is None:
+            self.quote_state = {
+                "current_quote": None,
+                "history": [],
+                "blocking_fields": [],
+                "needs_recalculation": True,
+            }
+        else:
+            self.quote_state = self.api.get_quotes(self.current_project["project_id"])
+        self.quote_preview = None
+        self._quote_operation_id = None
+        self._quote_step_id = None
+        return self.quote_state
+
+    def preview_quote(self) -> dict[str, Any]:
+        if self.current_project is None:
+            raise RuntimeError("No configuration project is selected")
+        project_id = self.current_project["project_id"]
+        self.quote_preview = None
+        self._quote_operation_id = None
+        self._quote_step_id = None
+        self.current_project = self.api.get_project(project_id)
+        self.quote_preview = self.api.preview_quote(
+            project_id, self.current_project.get("version", 0)
+        )
+        self._quote_operation_id = str(uuid4())
+        self._quote_step_id = str(uuid4())
+        return self.quote_preview
+
+    def confirm_quote(self) -> dict[str, Any]:
+        if self.current_project is None or self.quote_preview is None:
+            raise RuntimeError("A current quote preview is required")
+        if self._quote_operation_id is None or self._quote_step_id is None:
+            raise RuntimeError("Quote confirmation identifiers are unavailable")
+        project_id = self.current_project["project_id"]
+        quote = self.api.create_quote(
+            project_id,
+            self.quote_preview["project_version"],
+            self._quote_operation_id,
+            self._quote_step_id,
+        )
+        self.current_project = self.api.get_project(project_id)
+        self.quote_state = self.api.get_quotes(project_id)
+        self.quote_preview = None
+        self._quote_operation_id = None
+        self._quote_step_id = None
+        return quote
 
     def update_production_set_count(
         self, count: int, expected_version: int | None = None
@@ -80,6 +149,7 @@ class ProjectWorkspace:
             self.current_project["project_id"], count, version
         )
         self.current_project["version"] = self.bom["project_version"]
+        self.reload_bom()
         return self.bom
 
     def create_component(

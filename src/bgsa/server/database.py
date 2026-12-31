@@ -74,6 +74,21 @@ class OperationReceipt(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class Quote(Base):
+    __tablename__ = "quotes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    project_version: Mapped[int] = mapped_column(Integer)
+    rule_version: Mapped[str] = mapped_column(String(80))
+    currency: Mapped[str] = mapped_column(String(3), default="CNY")
+    total_fen: Mapped[int] = mapped_column(Integer)
+    per_set_fen: Mapped[int] = mapped_column(Integer)
+    input_snapshot: Mapped[dict] = mapped_column(JSON)
+    line_items: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SubjectAccess(Base):
     __tablename__ = "subject_access"
 

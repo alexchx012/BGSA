@@ -68,6 +68,7 @@ class WorkbenchWindow(QMainWindow):
         self.pages.addTab(self._build_project_page(), "项目概览")
         self.pages.addTab(self._build_bom_page(), "配件清单与规格")
         self.pages.addTab(self._build_changes_page(), "配置变更记录")
+        self.pages.addTab(self._build_quote_page(), "报价与历史")
         layout.addWidget(self.pages)
         self.setCentralWidget(host)
         self.statusBar().showMessage("已连接 · 测试版")
@@ -97,6 +98,49 @@ class WorkbenchWindow(QMainWindow):
         self.save_button.clicked.connect(self._save_project)
         layout.addWidget(self.save_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
+        return page
+
+    def _build_quote_page(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        self.quote_status_label = QLabel("选择配置项目后查看报价状态。")
+        self.quote_status_label.setWordWrap(True)
+        layout.addWidget(self.quote_status_label)
+
+        self.preview_quote_button = PrimaryPushButton("预览报价")
+        self.preview_quote_button.clicked.connect(self._preview_quote)
+        layout.addWidget(self.preview_quote_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.confirm_quote_button = PushButton("确认并保存报价")
+        self.confirm_quote_button.clicked.connect(self._confirm_quote)
+        self.confirm_quote_button.setEnabled(False)
+        layout.addWidget(self.confirm_quote_button, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.quote_history_table = QTableWidget(0, 5)
+        self.quote_history_table.setHorizontalHeaderLabels(
+            ["报价时间", "规则版本", "整批总价", "平均单套价", "状态"]
+        )
+        self.quote_history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.quote_history_table.itemSelectionChanged.connect(self._show_selected_quote)
+        layout.addWidget(QLabel("当前报价与历史报价"))
+        layout.addWidget(self.quote_history_table, 1)
+
+        self.quote_detail_table = QTableWidget(0, 8)
+        self.quote_detail_table.setHorizontalHeaderLabels(
+            [
+                "配件",
+                "总数量",
+                "基础 / 折后单价",
+                "规格系数",
+                "阶梯依据",
+                "开机费",
+                "条目金额",
+                "报价假设",
+            ]
+        )
+        self.quote_detail_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(QLabel("报价明细"))
+        layout.addWidget(self.quote_detail_table, 2)
+        self.displayed_quotes: list[dict] = []
         return page
 
     def _build_bom_page(self) -> QWidget:
@@ -193,8 +237,11 @@ class WorkbenchWindow(QMainWindow):
         self.project_selector.setCurrentIndex(selected_index)
         self.project_selector.blockSignals(False)
         self.save_button.setEnabled(self.workspace.current_project is not None)
+        self.preview_quote_button.setEnabled(self.workspace.current_project is not None)
+        self.confirm_quote_button.setEnabled(False)
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
+        self._show_quotes()
         if self.workspace.current_project:
             self._show_project(self.workspace.current_project)
         else:
@@ -213,7 +260,9 @@ class WorkbenchWindow(QMainWindow):
         self._show_project(project)
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
+        self._show_quotes()
         self.save_button.setEnabled(True)
+        self.preview_quote_button.setEnabled(True)
 
     def _create_project(self) -> None:
         name = self.name_input.text().strip()
@@ -244,6 +293,7 @@ class WorkbenchWindow(QMainWindow):
             self.statusBar().showMessage(_error_message(error))
             return
         self._show_bom(self.workspace.bom)
+        self._show_quotes()
         self.statusBar().showMessage("配件清单已从服务端重新加载")
 
     def _save_production_count(self) -> None:
@@ -259,6 +309,7 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
+        self._show_quotes()
 
     def _create_component(self) -> None:
         try:
@@ -274,6 +325,7 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
+        self._show_quotes()
 
     def _save_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -301,6 +353,7 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
+        self._show_quotes()
 
     def _remove_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -315,6 +368,116 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_bom(self.workspace.bom)
         self._refresh_changes()
+        self._show_quotes()
+
+    def _preview_quote(self) -> None:
+        self.confirm_quote_button.setEnabled(False)
+        try:
+            preview = self.workspace.preview_quote()
+        except ApiError as error:
+            if error.code in {"project_version_conflict", "quote_blocked"}:
+                self.workspace.reload_quotes()
+                self._show_quotes()
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self._show_quote_details(preview)
+        self.quote_status_label.setText(
+            f"模拟报价预览 · 规则 {preview['rule_version']} · 未保存 · "
+            f"整批 {_format_money(preview['total_fen'])} · "
+            f"平均单套 {_format_money(preview['per_set_fen'])}"
+        )
+        self.confirm_quote_button.setEnabled(True)
+        self.statusBar().showMessage("报价预览已生成，确认后才会保存为报价版本")
+
+    def _confirm_quote(self) -> None:
+        try:
+            self.workspace.confirm_quote()
+        except ApiError as error:
+            if error.code in {"project_version_conflict", "quote_blocked"}:
+                self.workspace.reload_quotes()
+                self._show_quotes()
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self._show_quotes()
+        self.statusBar().showMessage("报价版本已保存到服务端")
+
+    def _show_quotes(self) -> None:
+        quote_state = self.workspace.quote_state
+        blockers = quote_state.get("blocking_fields", [])
+        current_quote = quote_state.get("current_quote")
+        history = quote_state.get("history", [])
+        if blockers:
+            descriptions = [
+                f"{item['component_name']}缺少{item['label']}" for item in blockers
+            ]
+            self.quote_status_label.setText("暂不能生成新报价。" + "；".join(descriptions))
+        elif current_quote:
+            self.quote_status_label.setText(
+                f"当前模拟报价 {_format_money(current_quote['total_fen'])} · "
+                f"规则 {current_quote['rule_version']} · {current_quote['created_at']}"
+            )
+        elif history:
+            self.quote_status_label.setText("最新报价不对应当前配置，请重新预览并确认。")
+        else:
+            self.quote_status_label.setText("当前配置尚无已保存报价。")
+
+        self.confirm_quote_button.setEnabled(False)
+        self.displayed_quotes = history
+        self.quote_history_table.setRowCount(len(history))
+        selected_row = -1
+        for row, quote in enumerate(history):
+            values = [
+                quote["created_at"],
+                quote["rule_version"],
+                _format_money(quote["total_fen"]),
+                _format_money(quote["per_set_fen"]),
+                "当前报价" if quote.get("is_current") else "历史报价",
+            ]
+            for column, value in enumerate(values):
+                self.quote_history_table.setItem(row, column, QTableWidgetItem(value))
+            if current_quote and quote["quote_id"] == current_quote["quote_id"]:
+                selected_row = row
+
+        if selected_row < 0 and history:
+            selected_row = 0
+        if selected_row >= 0:
+            self.quote_history_table.selectRow(selected_row)
+        else:
+            self.quote_detail_table.setRowCount(0)
+
+    def _show_selected_quote(self) -> None:
+        row = self.quote_history_table.currentRow()
+        if row < 0 or row >= len(self.displayed_quotes):
+            return
+        self._show_quote_details(self.displayed_quotes[row])
+
+    def _show_quote_details(self, quote: dict) -> None:
+        lines = quote.get("line_items", [])
+        self.quote_detail_table.setRowCount(len(lines))
+        for row, item in enumerate(lines):
+            tier_basis = "、".join(
+                f"{tier['first_set']}–{tier['last_set']} 套 × {tier['factor']}"
+                for tier in item["quantity_tiers"]
+            )
+            if item["quantity_tiers"] and item["quantity_tiers"][-1]["last_set"] >= 2000:
+                tier_basis += "，后续套数按末档系数"
+            assumptions = "；".join(
+                f"{assumption['field']}={assumption['value']}（{assumption['reason']}）"
+                for assumption in item["assumptions"]
+            ) or "无"
+            values = [
+                item["name"],
+                str(item["total_quantity"]),
+                f"{_format_money(item['base_unit_price_fen'])} / "
+                f"{_format_money(item['average_unit_price_fen'])}",
+                item["specification_factor"],
+                tier_basis,
+                _format_money(item["setup_fee_fen"]),
+                _format_money(item["line_total_fen"]),
+                assumptions,
+            ]
+            for column, value in enumerate(values):
+                self.quote_detail_table.setItem(row, column, QTableWidgetItem(value))
 
     def _run_versioned_edit(self, operation, success_message: str) -> bool:
         try:
@@ -504,6 +667,12 @@ def _error_message(error: ApiError) -> str:
         return "新建配置项目需要有效的客户访问密钥和项目额度。"
     if error.code == "project_limit_reached":
         return "访问主体的项目额度已用完。"
+    if error.code == "quote_blocked":
+        return "报价阻塞字段尚未补齐，请检查报价页提示。"
+    if error.code == "project_version_conflict":
+        return "配置已发生变化，请重新预览报价。"
+    if error.code == "network_unavailable":
+        return "连接暂不可用，报价结果未确认。可以重试同一操作。"
     return f"服务端拒绝了请求（{error.code}，HTTP {error.status_code}）。"
 
 
@@ -513,3 +682,8 @@ def _display_change_value(value, exists: bool) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def _format_money(amount_fen: int) -> str:
+    yuan, fen = divmod(amount_fen, 100)
+    return f"¥{yuan:,}.{fen:02d}"

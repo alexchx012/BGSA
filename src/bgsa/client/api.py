@@ -59,6 +59,30 @@ class BgsaApiClient:
     def get_bom(self, project_id: str) -> dict[str, Any]:
         return self._request("GET", f"/projects/{project_id}/bom")
 
+    def get_quotes(self, project_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/projects/{project_id}/quotes")
+
+    def preview_quote(self, project_id: str, expected_version: int) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/projects/{project_id}/quotes/preview",
+            {"expected_version": expected_version},
+        )
+
+    def create_quote(
+        self,
+        project_id: str,
+        expected_version: int,
+        operation_id: str,
+        step_id: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/projects/{project_id}/quotes",
+            {"expected_version": expected_version},
+            (operation_id, step_id),
+        )
+
     def update_bom(
         self,
         project_id: str,
@@ -152,7 +176,10 @@ class BgsaApiClient:
             operation_id, step_id = operation_ids or (str(uuid4()), str(uuid4()))
             headers["X-Operation-Id"] = operation_id
             headers["Idempotency-Key"] = step_id
-        response = self._transport.request(method, path, json=payload, headers=headers)
+        try:
+            response = self._transport.request(method, path, json=payload, headers=headers)
+        except httpx.TransportError as error:
+            raise ApiError(0, "network_unavailable") from error
         if response.is_error:
             try:
                 detail = response.json()["detail"]
