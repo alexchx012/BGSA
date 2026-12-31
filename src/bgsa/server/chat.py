@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 MAX_TOOL_CALLS = 5
 MAX_TOOL_ATTEMPTS = 3
 RESPONSE_CONTRACT_VERSION = 1
+EVALUATION_METRICS_VERSION = 1
 
 
 def _field_sources_schema(description: str) -> dict[str, Any]:
@@ -278,8 +279,8 @@ class ChatTurn:
     quote: dict[str, Any] | None = None
     configuration: dict[str, Any] | None = None
     stale: bool = False
-    parsed: int = 0
     outputs: int = 0
+    structured_response_parsed: bool = False
 
     def response(self, kind: str, text: str, *, error: str | None = None,
                  fields: list[str] | None = None, pending: dict | None = None) -> dict:
@@ -304,7 +305,11 @@ class ChatTurn:
             "retryable": retryable, "next_action": action, "project_version": self.version,
             "tool_steps": self.steps, "pending": pending, "quote": self.quote,
             "quote_stale": self.stale, "configuration": self.configuration,
-            "parsed_outputs": self.parsed, "model_outputs": self.outputs,
+            "model_metrics": {
+                "contract_version": EVALUATION_METRICS_VERSION,
+                "structured_response_parsed": self.structured_response_parsed,
+                "model_outputs": self.outputs,
+            },
         }
         return {**{k: envelope[k] for k in (
             "answer", "failed", "error_code", "retryable", "next_action",
@@ -333,7 +338,7 @@ class ChatTurn:
             result = ModelResponse.model_validate_json(content)
         except ValidationError:
             return self.failure("invalid_response_envelope")
-        self.parsed += 1
+        self.structured_response_parsed = True
         if result.type == "failure":
             return self.failure("model_declared_failure")
         if result.fields:
@@ -441,8 +446,6 @@ def run_chat_turn(
         elapsed_ms = int((perf_counter() - started) * 1000)
         turn.record(name, result, committed, completed + 1, attempts, elapsed_ms)
         error = _normalise_tool_error(result.get("error"))
-        if error not in {"invalid_arguments", "invalid_provenance"}:
-            turn.parsed += 1
         if "pending" in result:
             return turn.question(result["type"], result["fields"], result["pending"])
         if error:

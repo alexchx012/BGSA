@@ -818,6 +818,7 @@ def test_empty_model_response_is_a_structured_failure(tmp_path):
     assert response.json()["retryable"] is True
     assert response.json()["next_action"]
     assert response.json()["answer"]
+    assert response.json()["response"]["model_metrics"]["structured_response_parsed"] is False
 
 
 def test_chat_persists_clarification_and_restores_it_on_reload(tmp_path):
@@ -839,6 +840,7 @@ def test_chat_persists_clarification_and_restores_it_on_reload(tmp_path):
 
     assert response.status_code == 200
     assert response.json()["answer"] == "请说明尺寸、材质。"
+    assert response.json()["response"]["model_metrics"]["structured_response_parsed"] is True
     assert response.json()["tool_steps"] == []
     assert [item["role"] for item in history.json()] == ["user", "assistant"]
     assert history.json()[0]["content"] == "我想加一副卡牌"

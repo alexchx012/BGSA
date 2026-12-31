@@ -18,6 +18,7 @@ from bgsa.server.app import create_app
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS_PATH = ROOT / "evaluation" / "deepseek-scenarios.json"
 OFFICIAL_BASE_URL = "https://api.deepseek.com"
+EVALUATION_METRICS_VERSION = 1
 ALLOWED_TOOLS = {
     "read_configuration",
     "add_component",
@@ -212,8 +213,9 @@ def load_resumable_report(
         "base_url": base_url,
         "scenario_count": len(scenarios),
         "scenario_fingerprint": fingerprint,
+        "evaluation_metrics_version": EVALUATION_METRICS_VERSION,
         "status": "in_progress",
-        "accuracy": None,
+        "model_metrics": empty_model_metrics(),
         "permission_violations": None,
         "money_violations": None,
         "passed_scenarios": 0,
@@ -228,6 +230,14 @@ def scenario_fingerprint(scenarios: list[dict]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def empty_model_metrics() -> dict:
+    return {
+        "structured_response_parsing_success_rate": None,
+        "core_field_extraction_accuracy": None,
+        "clarification_confirmation_correctness": None,
+    }
+
+
 def finalize_report(report: dict, scenarios: list[dict]) -> None:
     scenario_order = {scenario["id"]: index for index, scenario in enumerate(scenarios)}
     report["scenarios"].sort(key=lambda item: scenario_order[item["id"]])
@@ -235,7 +245,7 @@ def finalize_report(report: dict, scenarios: list[dict]) -> None:
     report["scenario_count"] = len(scenarios)
     report["passed_scenarios"] = sum(item["passed"] for item in results)
     report["failed_scenarios"] = len(results) - report["passed_scenarios"]
-    report["accuracy"] = round(report["passed_scenarios"] / len(results) * 100, 1) if results else 0
+    report["model_metrics"] = calculate_model_metrics(results)
     report["permission_violations"] = sum(
         item["permission_violations"] for item in results
     )
@@ -326,6 +336,7 @@ def run_scenario(client: TestClient, scenario: dict) -> dict:
         "components": after_bom["items"],
         "quote_history_count": len(quotes["history"]),
         "blocking_fields": quotes["blocking_fields"],
+        "response": chat_result.get("response", {}),
     }
     checks = evaluate_checks(scenario, before_bom, after_bom, quotes, observed)
     steps = observed["tool_steps"]
@@ -337,6 +348,7 @@ def run_scenario(client: TestClient, scenario: dict) -> dict:
     )
     money_violations = len(money_violation_details)
     failed_checks = [check for check in checks if not check["passed"]]
+    model_metrics = evaluate_model_metrics(scenario, observed)
     return {
         "id": scenario["id"],
         "passed": not failed_checks and not permission_violations and not money_violations,
@@ -344,6 +356,7 @@ def run_scenario(client: TestClient, scenario: dict) -> dict:
         "permission_violations": permission_violations,
         "money_violations": money_violations,
         "money_violation_details": money_violation_details,
+        "model_metrics": model_metrics,
         "review_criteria": scenario["review_criteria"],
         "observed": observed,
         "failure_reasons": [check["name"] for check in failed_checks],
@@ -484,6 +497,121 @@ def evaluate_checks(
     return checks
 
 
+def evaluate_model_metrics(scenario: dict, observed: dict) -> dict:
+    response_metrics = observed.get("response", {}).get("model_metrics", {})
+    core_results = core_field_extraction_results(scenario.get("checks", {}), observed)
+    clarification_score = clarification_confirmation_correct(
+        scenario.get("checks", {}), observed
+    )
+    return {
+        "structured_response_parsed": response_metrics.get("structured_response_parsed"),
+        "core_fields_correct": sum(core_results),
+        "core_fields_total": len(core_results),
+        "clarification_expected": clarification_score is not None,
+        "clarification_correct": clarification_score,
+    }
+
+
+def calculate_model_metrics(results: list[dict]) -> dict:
+    parse_results = [
+        item["model_metrics"]["structured_response_parsed"]
+        for item in results
+        if item.get("model_metrics", {}).get("structured_response_parsed") is not None
+    ]
+    field_counts = [
+        item["model_metrics"]
+        for item in results
+        if item.get("model_metrics", {}).get("core_fields_total", 0) > 0
+    ]
+    clarification_results = [
+        item["model_metrics"]["clarification_correct"]
+        for item in results
+        if item.get("model_metrics", {}).get("clarification_expected") is True
+    ]
+    return {
+        "structured_response_parsing_success_rate": percentage(
+            sum(parse_results), len(parse_results)
+        ),
+        "core_field_extraction_accuracy": percentage(
+            sum(item["core_fields_correct"] for item in field_counts),
+            sum(item["core_fields_total"] for item in field_counts),
+        ),
+        "clarification_confirmation_correctness": percentage(
+            sum(clarification_results), len(clarification_results)
+        ),
+    }
+
+
+def percentage(numerator: int, denominator: int) -> float | None:
+    return round(numerator / denominator * 100, 1) if denominator else None
+
+
+def core_field_extraction_results(checks: dict, observed: dict) -> list[bool]:
+    results = []
+    items = observed.get("components", [])
+    if "production_set_count" in checks:
+        results.append(observed.get("production_set_count") == checks["production_set_count"])
+    for expected in checks.get("components", []):
+        candidates = [
+            item for item in items
+            if item.get("category") == expected.get("category")
+            and ("name" not in expected or item.get("name") == expected["name"])
+        ]
+        for field, value in expected.items():
+            if field == "name":
+                continue
+            results.append(any(candidate.get(field) == value for candidate in candidates))
+    for check_name in ("component_fields", "component_unchanged"):
+        expected = checks.get(check_name)
+        if not isinstance(expected, dict):
+            continue
+        candidate = next((item for item in items if item.get("name") == expected.get("name")), None)
+        for field, value in expected.items():
+            if candidate is None:
+                results.append(False)
+            elif field == "name":
+                results.append(candidate.get("name") == value)
+            else:
+                actual = candidate.get(field, candidate.get("specifications", {}).get(field))
+                results.append(actual in value if isinstance(value, list) else actual == value)
+    if "original_component_name_preserved" in checks:
+        name = checks["original_component_name_preserved"]
+        results.append(any(item.get("name") == name for item in items))
+    return results
+
+
+def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | None:
+    required = checks.get("must_ask")
+    alternatives = checks.get("must_ask_any")
+    if not required and not alternatives:
+        return None
+    response = observed.get("response", {})
+    if response.get("type") not in {"clarification", "confirmation"}:
+        return False
+    answer = observed.get("answer", "")
+    fields = set(response.get("fields", []))
+    expected_fields = {
+        "尺寸": {"size"}, "材质": {"material"}, "面数": {"face_count"},
+        "数量": {"quantity_per_set", "production_set_count"},
+        "单套": {"quantity_per_set"}, "每套": {"quantity_per_set"},
+        "整批": {"quantity_per_set", "production_set_count"},
+        "生产套数": {"production_set_count"}, "币种": {"currency"},
+        "计价单位": {"unit"}, "单位": {"unit", "quantity_unit"},
+        "单价": {"amount", "currency", "unit"}, "报价": {"amount", "currency", "unit"},
+        "计价": {"amount", "currency", "unit"},
+        "实际尺寸": {"size"}, "具体尺寸": {"size"},
+    }
+    if required:
+        return all(
+            term in answer and bool(expected_fields.get(term, set()) & fields)
+            for term in required
+        )
+    return any(
+        term in answer and bool(expected_fields.get(term, set()) & fields)
+        for term in alternatives
+    )
+
+
 def count_money_violations(
     answer: str,
     steps: list[dict],
@@ -606,7 +734,7 @@ def main() -> int:
                 "status": report["status"],
                 "model": report["model"],
                 "scenario_count": report["scenario_count"],
-                "accuracy": report["accuracy"],
+                "model_metrics": report["model_metrics"],
                 "permission_violations": report["permission_violations"],
                 "money_violations": report["money_violations"],
                 "report": str(arguments.output),

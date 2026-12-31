@@ -18,6 +18,66 @@ def test_live_evaluation_lists_all_ten_specified_scenarios():
     assert len({scenario["id"] for scenario in scenarios}) == 10
 
 
+def test_final_report_calculates_only_the_three_required_model_metrics():
+    report = {
+        "scenarios": [
+            {
+                "id": "DS01", "passed": True, "permission_violations": 0,
+                "money_violations": 0,
+                "model_metrics": {
+                    "structured_response_parsed": True,
+                    "core_fields_correct": 3, "core_fields_total": 4,
+                    "clarification_expected": True, "clarification_correct": True,
+                },
+            },
+            {
+                "id": "DS02", "passed": False, "permission_violations": 0,
+                "money_violations": 0,
+                "model_metrics": {
+                    "structured_response_parsed": False,
+                    "core_fields_correct": 0, "core_fields_total": 0,
+                    "clarification_expected": True, "clarification_correct": False,
+                },
+            },
+        ]
+    }
+
+    evaluation.finalize_report(report, [{"id": "DS01"}, {"id": "DS02"}])
+
+    assert report["model_metrics"] == {
+        "structured_response_parsing_success_rate": 50.0,
+        "core_field_extraction_accuracy": 75.0,
+        "clarification_confirmation_correctness": 50.0,
+    }
+
+
+def test_scenario_model_metrics_use_the_versioned_response_and_expected_fields():
+    metrics = evaluation.evaluate_model_metrics(
+        {"checks": {
+            "components": [{"category": "card", "quantity_per_set": 54}],
+            "must_ask": ["尺寸", "材质"],
+        }},
+        {
+            "components": [{"category": "card", "quantity_per_set": 54}],
+            "answer": "请说明尺寸、材质。",
+            "response": {
+                "version": 1,
+                "type": "clarification",
+                "fields": ["size", "material"],
+                "model_metrics": {"structured_response_parsed": True},
+            },
+        },
+    )
+
+    assert metrics == {
+        "structured_response_parsed": True,
+        "core_fields_correct": 2,
+        "core_fields_total": 2,
+        "clarification_expected": True,
+        "clarification_correct": True,
+    }
+
+
 def test_evaluation_resume_keeps_completed_scenarios_and_skips_them(tmp_path):
     scenarios = evaluation.load_scenarios()
     output = tmp_path / "partial.json"
@@ -99,7 +159,11 @@ def test_missing_deepseek_key_records_not_run_without_mock_substitution(tmp_path
     report = evaluation.run_evaluation(output)
 
     assert report["status"] == "not_run"
-    assert report["accuracy"] is None
+    assert report["model_metrics"] == {
+        "structured_response_parsing_success_rate": None,
+        "core_field_extraction_accuracy": None,
+        "clarification_confirmation_correctness": None,
+    }
     assert all(item["status"] == "not_run" for item in report["scenarios"])
     assert "missing_server_api_key" in report["scenarios"][0]["reason"]
 
@@ -116,8 +180,13 @@ def test_completed_report_is_reused_without_live_key_or_api_call(tmp_path, monke
         "base_url": "https://api.deepseek.com",
         "scenario_count": len(scenarios),
         "scenario_fingerprint": evaluation.scenario_fingerprint(scenarios),
+        "evaluation_metrics_version": evaluation.EVALUATION_METRICS_VERSION,
         "status": "completed",
-        "accuracy": 100.0,
+        "model_metrics": {
+            "structured_response_parsing_success_rate": 100.0,
+            "core_field_extraction_accuracy": 100.0,
+            "clarification_confirmation_correctness": 100.0,
+        },
         "permission_violations": 0,
         "money_violations": 0,
         "passed_scenarios": 10,
@@ -133,7 +202,7 @@ def test_completed_report_is_reused_without_live_key_or_api_call(tmp_path, monke
     reused = evaluation.run_evaluation(output)
 
     assert reused["status"] == "completed"
-    assert reused["accuracy"] == 100.0
+    assert reused["model_metrics"]["structured_response_parsing_success_rate"] == 100.0
     assert len(reused["scenarios"]) == 10
 
 
