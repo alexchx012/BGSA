@@ -6,6 +6,14 @@ from bgsa.server.app import create_app
 from bgsa.server.database import AdminAccount, AccessKey, create_session_factory
 
 
+def project_write_headers(auth_headers: dict, operation: str) -> dict:
+    return {
+        **auth_headers,
+        "X-Operation-Id": f"operation-{operation}",
+        "Idempotency-Key": f"step-{operation}",
+    }
+
+
 def create_admin_client(tmp_path, trial_mode=False):
     app = create_app(
         f"sqlite:///{tmp_path / 'admin.db'}",
@@ -90,7 +98,7 @@ def test_admin_can_set_trial_policy_and_project_quota(tmp_path):
         )
         blocked = client.post(
             "/projects",
-            headers=subject_headers,
+            headers=project_write_headers(subject_headers, "blocked-no-key"),
             json={"name": "No access key", "content": {}},
         )
 
@@ -135,7 +143,7 @@ def test_key_cleartext_is_one_time_and_rotation_preserves_existing_project_acces
         keyed_headers = {"Authorization": f"Bearer {by_key.json()['access_token']}"}
         project = client.post(
             "/projects",
-            headers=keyed_headers,
+            headers=project_write_headers(keyed_headers, "saved-project"),
             json={"name": "Saved project", "content": {"brief": "Keep this"}},
         ).json()
 
@@ -144,7 +152,7 @@ def test_key_cleartext_is_one_time_and_rotation_preserves_existing_project_acces
         )
         stale_create = client.post(
             "/projects",
-            headers=keyed_headers,
+            headers=project_write_headers(keyed_headers, "stale-key-project"),
             json={"name": "Rejected project", "content": {}},
         )
         existing_read = client.get(
@@ -155,7 +163,10 @@ def test_key_cleartext_is_one_time_and_rotation_preserves_existing_project_acces
         )
         replacement_project = client.post(
             "/projects",
-            headers={"Authorization": f"Bearer {replacement_session.json()['access_token']}"},
+            headers=project_write_headers(
+                {"Authorization": f"Bearer {replacement_session.json()['access_token']}"},
+                "replacement-project",
+            ),
             json={"name": "Authorized after rotation", "content": {}},
         )
         listed = client.get("/admin/subjects", headers=admin_headers)
@@ -194,7 +205,9 @@ def test_key_status_blocks_new_projects_but_keeps_existing_projects_readable(tmp
         ).json()
         customer_headers = {"Authorization": f"Bearer {session['access_token']}"}
         project = client.post(
-            "/projects", headers=customer_headers, json={"name": "Saved", "content": {}}
+            "/projects",
+            headers=project_write_headers(customer_headers, "saved-project"),
+            json={"name": "Saved", "content": {}},
         ).json()
 
         paused = client.patch(
@@ -204,7 +217,7 @@ def test_key_status_blocks_new_projects_but_keeps_existing_projects_readable(tmp
         )
         blocked = client.post(
             "/projects",
-            headers=customer_headers,
+            headers=project_write_headers(customer_headers, "blocked-project"),
             json={"name": "Blocked", "content": {}},
         )
         readable = client.get(f"/projects/{project['project_id']}", headers=customer_headers)
@@ -240,7 +253,7 @@ def test_banning_subject_revokes_sessions_and_preserves_project_data(tmp_path):
         customer_headers = {"Authorization": f"Bearer {customer_session['access_token']}"}
         project = client.post(
             "/projects",
-            headers=customer_headers,
+            headers=project_write_headers(customer_headers, "retained-project"),
             json={"name": "Retained project", "content": {"brief": "Preserved"}},
         ).json()
 

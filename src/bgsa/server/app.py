@@ -377,13 +377,28 @@ def create_app(
         request: Request,
         customer: CustomerPrincipal = Depends(current_customer),
         session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
+        subject = customer.subject
+        request_hash = request_fingerprint(
+            "POST", "/projects", 0, payload.model_dump()
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=None,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
         if "bom" in payload.content:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"code": "bom_requires_component_endpoint"},
             )
-        subject = customer.subject
         if customer.session is not None and customer.session.access_key_id is not None:
             access_key = session.get(AccessKey, customer.session.access_key_id)
             if (
@@ -442,9 +457,23 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"code": "project_name_required"},
             )
+        response = project_view(project)
         session.add(project)
+        session.add(
+            OperationReceipt(
+                id=str(uuid4()),
+                subject_id=subject.id,
+                project_id=project.id,
+                operation_id=operation_id,
+                step_id=step_id,
+                request_hash=request_hash,
+                status_code=status.HTTP_201_CREATED,
+                response=response.model_dump(),
+                created_at=now,
+            )
+        )
         session.commit()
-        return project_view(project)
+        return response
 
     @app.get("/projects", response_model=list[ProjectSummary])
     def list_projects(
@@ -1285,7 +1314,7 @@ def replay_operation_receipt(
     session: Session,
     *,
     subject_id: str,
-    project_id: str,
+    project_id: str | None,
     operation_id: str,
     step_id: str,
     request_hash: str,
@@ -1304,7 +1333,7 @@ def replay_operation_receipt(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "idempotency_conflict"},
         )
-    if receipt.project_id is not None and receipt.project_id != project_id:
+    if project_id is not None and receipt.project_id is not None and receipt.project_id != project_id:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={"code": "idempotency_conflict"},

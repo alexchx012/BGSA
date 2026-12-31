@@ -23,7 +23,7 @@ def test_trial_subject_can_create_only_one_project(tmp_path):
         headers = {"Authorization": f"Bearer {session['access_token']}"}
         created = client.post(
             "/projects",
-            headers=headers,
+            headers=mutation_headers(headers, "trial-first"),
             json={"name": "Clockwork Islands", "content": {"brief": "A cooperative game"}},
         )
         assert created.status_code == 201
@@ -31,7 +31,7 @@ def test_trial_subject_can_create_only_one_project(tmp_path):
 
         rejected = client.post(
             "/projects",
-            headers=headers,
+            headers=mutation_headers(headers, "trial-second"),
             json={"name": "Second Game", "content": {}},
         )
         assert rejected.status_code == 409
@@ -50,7 +50,7 @@ def test_projects_reopen_from_server_after_client_restart(tmp_path):
         headers = {"Authorization": f"Bearer {started['access_token']}"}
         created = first_client.post(
             "/projects",
-            headers=headers,
+            headers=mutation_headers(headers, "recovery-create"),
             json={"name": "Clockwork Islands", "content": {"brief": "Two players explore"}},
         ).json()
         first_client.patch(
@@ -87,7 +87,7 @@ def test_same_nickname_does_not_grant_another_subject_access(tmp_path):
 
         created = client.post(
             "/projects",
-            headers=first_headers,
+            headers=mutation_headers(first_headers, "private-create"),
             json={"name": "Private project", "content": {"brief": "Private"}},
         ).json()
         second_projects = client.get("/projects", headers=second_headers)
@@ -109,7 +109,7 @@ def test_closed_trial_does_not_allow_project_without_a_quota(tmp_path):
         headers = {"Authorization": f"Bearer {started['access_token']}"}
         rejected = client.post(
             "/projects",
-            headers=headers,
+            headers=mutation_headers(headers, "closed-trial"),
             json={"name": "Unlicensed project", "content": {}},
         )
 
@@ -126,7 +126,7 @@ def test_closing_trial_keeps_existing_projects_readable_and_blocks_free_slot(tmp
         headers = {"Authorization": f"Bearer {started['access_token']}"}
         created = trial_client.post(
             "/projects",
-            headers=headers,
+            headers=mutation_headers(headers, "saved-project"),
             json={"name": "Saved project", "content": {"brief": "Still available"}},
         ).json()
 
@@ -136,7 +136,7 @@ def test_closing_trial_keeps_existing_projects_readable_and_blocks_free_slot(tmp
         existing = closed_client.get(f"/projects/{created['project_id']}", headers=headers)
         second_project = closed_client.post(
             "/projects",
-            headers=headers,
+            headers=mutation_headers(headers, "no-longer-free"),
             json={"name": "No longer free", "content": {}},
         )
 

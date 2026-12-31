@@ -10,7 +10,7 @@ def create_customer_project(client: TestClient) -> tuple[dict, str, dict]:
     auth_headers = {"Authorization": f"Bearer {session['access_token']}"}
     project = client.post(
         "/projects",
-        headers=auth_headers,
+        headers=write_headers(auth_headers, "create-project", "create-project"),
         json={"name": "Clockwork Islands", "content": {"brief": "First draft"}},
     ).json()
     return session, project["project_id"], auth_headers
@@ -22,6 +22,34 @@ def write_headers(auth_headers: dict, operation_id: str, step_id: str) -> dict:
         "X-Operation-Id": operation_id,
         "Idempotency-Key": step_id,
     }
+
+
+def test_project_creation_replays_the_original_project_and_rejects_changed_body(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'project-create-idempotency.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        session = client.post("/auth/session", json={"nickname": "Milo"}).json()
+        auth_headers = {"Authorization": f"Bearer {session['access_token']}"}
+        headers = write_headers(auth_headers, "operation-create", "step-create")
+        payload = {"name": "Clockwork Islands", "content": {"brief": "First draft"}}
+
+        first = client.post("/projects", headers=headers, json=payload)
+        replay = client.post("/projects", headers=headers, json=payload)
+        mismatch = client.post(
+            "/projects",
+            headers=headers,
+            json={"name": "Different project", "content": {"brief": "First draft"}},
+        )
+        projects = client.get("/projects", headers=auth_headers)
+
+    assert first.status_code == replay.status_code == 201
+    assert replay.json() == first.json()
+    assert first.json()["version"] == 1
+    assert mismatch.status_code == 409
+    assert mismatch.json()["detail"]["code"] == "idempotency_conflict"
+    assert [project["project_id"] for project in projects.json()] == [
+        first.json()["project_id"]
+    ]
 
 
 def test_project_edits_record_versions_and_reject_overlapping_stale_writes(tmp_path):
@@ -195,7 +223,9 @@ def test_existing_database_projects_receive_a_version_column_on_startup(tmp_path
         session = client.post("/auth/session", json={"nickname": "Milo"}).json()
         headers = {"Authorization": f"Bearer {session['access_token']}"}
         project = client.post(
-            "/projects", headers=headers, json={"name": "Migrated project"}
+            "/projects",
+            headers=write_headers(headers, "migrated-project", "migrated-project"),
+            json={"name": "Migrated project"},
         )
 
     assert project.status_code == 201

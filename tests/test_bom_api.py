@@ -19,7 +19,9 @@ def test_project_bom_saves_normalized_entries_and_computed_batch_quantity(tmp_pa
         session = client.post("/auth/session", json={"nickname": "Milo"}).json()
         headers = {"Authorization": f"Bearer {session['access_token']}"}
         project = client.post(
-            "/projects", headers=headers, json={"name": "Clockwork Islands"}
+            "/projects",
+            headers=mutation_headers(headers, "create-bom-project"),
+            json={"name": "Clockwork Islands"},
         ).json()
         project_id = project["project_id"]
 
@@ -72,7 +74,11 @@ def test_six_category_schemas_allow_multiple_independent_entries_and_explicit_re
     with TestClient(app) as client:
         session = client.post("/auth/session", json={"nickname": "Milo"}).json()
         headers = {"Authorization": f"Bearer {session['access_token']}"}
-        project = client.post("/projects", headers=headers, json={"name": "Schemas"}).json()
+        project = client.post(
+            "/projects",
+            headers=mutation_headers(headers, "create-schemas-project"),
+            json={"name": "Schemas"},
+        ).json()
         project_id = project["project_id"]
         created = []
         expected_version = 1
@@ -140,7 +146,11 @@ def test_invalid_counts_and_unknown_fixed_specification_fields_are_rejected(tmp_
     with TestClient(app) as client:
         session = client.post("/auth/session", json={"nickname": "Milo"}).json()
         headers = {"Authorization": f"Bearer {session['access_token']}"}
-        project = client.post("/projects", headers=headers, json={"name": "Validation"}).json()
+        project = client.post(
+            "/projects",
+            headers=mutation_headers(headers, "create-validation-project"),
+            json={"name": "Validation"},
+        ).json()
         project_id = project["project_id"]
         created = client.post(
             f"/projects/{project_id}/components",
