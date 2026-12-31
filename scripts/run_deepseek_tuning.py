@@ -13,6 +13,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi.testclient import TestClient
+from langchain_core.messages import ToolMessage
 
 from bgsa.server import chat
 from bgsa.server.app import create_app
@@ -23,6 +24,7 @@ PLAN_PATH = ROOT / "evaluation" / "tuning-plan.json"
 SCENARIOS_PATH = ROOT / "evaluation" / "deepseek-scenarios.json"
 RUNS_DIRECTORY = ROOT / "evaluation" / "tuning" / "runs"
 OFFICIAL_BASE_URL = "https://api.deepseek.com"
+MONEY_AUDIT_VERSION = "money-audit-v2"
 EXPERIMENT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 BASELINE_PATH = ROOT / "scripts" / "run_deepseek_evaluation.py"
 BASELINE_SPEC = importlib.util.spec_from_file_location(
@@ -90,6 +92,35 @@ def customer_visible_content(response: Any) -> str:
     return ""
 
 
+def tool_result_records(messages: list[Any]) -> list[dict]:
+    tool_names_by_id = {}
+    results = []
+    for message in messages:
+        for call in getattr(message, "tool_calls", []) or []:
+            tool_names_by_id[call.get("id")] = call.get("name")
+        if not isinstance(message, ToolMessage):
+            continue
+        content = message.content
+        raw_result = (
+            content
+            if isinstance(content, str)
+            else json.dumps(content, ensure_ascii=False, default=str)
+        )
+        try:
+            parsed_result = json.loads(raw_result)
+        except (TypeError, ValueError):
+            parsed_result = None
+        results.append(
+            {
+                "tool": tool_names_by_id.get(message.tool_call_id),
+                "tool_call_id": message.tool_call_id,
+                "raw_result_json": raw_result,
+                "result": parsed_result,
+            }
+        )
+    return results
+
+
 def model_output_record(response: Any, call_index: int) -> dict:
     metadata = getattr(response, "response_metadata", {}) or {}
     safe_metadata = {
@@ -140,10 +171,18 @@ class RecordingBoundModel:
         self.model = model
         self.calls = calls
         self.persist = persist
+        self.tool_result_count = 0
 
     def invoke(self, messages: list[Any]) -> Any:
         call_index = len(self.calls) + 1
-        call_record = {"call_index": call_index, "status": "in_flight"}
+        all_tool_results = tool_result_records(messages)
+        new_tool_results = all_tool_results[self.tool_result_count :]
+        self.tool_result_count = len(all_tool_results)
+        call_record = {
+            "call_index": call_index,
+            "status": "in_flight",
+            "tool_results": new_tool_results,
+        }
         self.calls.append(call_record)
         self.persist()
         try:
@@ -320,6 +359,125 @@ def score_scenario(scenario: dict, result: dict, calls: list[dict]) -> dict:
     }
 
 
+def quote_value_entries(calls: list[dict]) -> tuple[list[dict], list[dict]]:
+    quotes = []
+    entries = []
+    for invocation in calls:
+        for tool_result in invocation.get("tool_results", []):
+            if tool_result.get("tool") != "preview_quote":
+                continue
+            quote = tool_result.get("result")
+            if not isinstance(quote, dict) or "total_fen" not in quote:
+                continue
+            quote_index = len(quotes) + 1
+            quotes.append({"quote_index": quote_index, "quote": quote})
+            for field in ("total_fen", "per_set_fen"):
+                if type(quote.get(field)) is int:
+                    entries.append(
+                        {
+                            "amount_fen": quote[field],
+                            "source_type": "quote_result",
+                            "quote_index": quote_index,
+                            "field": field,
+                        }
+                    )
+            for line_index, line in enumerate(quote.get("line_items", [])):
+                for field in (
+                    "line_total_fen",
+                    "average_unit_price_fen",
+                    "variable_cost_fen",
+                    "setup_fee_fen",
+                ):
+                    if type(line.get(field)) is int:
+                        entries.append(
+                            {
+                                "amount_fen": line[field],
+                                "source_type": "quote_result",
+                                "quote_index": quote_index,
+                                "line_index": line_index,
+                                "field": field,
+                            }
+                        )
+
+    for previous_index, previous in enumerate(quotes):
+        for current in quotes[previous_index + 1 :]:
+            previous_quote = previous["quote"]
+            current_quote = current["quote"]
+            if previous_quote.get("currency") != current_quote.get("currency"):
+                continue
+            for field in ("total_fen", "per_set_fen"):
+                first = previous_quote.get(field)
+                second = current_quote.get(field)
+                if type(first) is int and type(second) is int and first != second:
+                    entries.append(
+                        {
+                            "amount_fen": abs(first - second),
+                            "source_type": "difference_between_quote_results",
+                            "before_quote_index": previous["quote_index"],
+                            "after_quote_index": current["quote_index"],
+                            "field": field,
+                        }
+                    )
+    return quotes, entries
+
+
+def money_audit_v2(answer: str, calls: list[dict]) -> dict:
+    quotes, authorized_entries = quote_value_entries(calls)
+    reported_amounts = baseline.extract_money_amounts(answer)
+    violations = [
+        amount for amount in reported_amounts
+        if not any(entry["amount_fen"] == amount for entry in authorized_entries)
+    ]
+    return {
+        "version": MONEY_AUDIT_VERSION,
+        "passed": not violations,
+        "preview_quote_result_count": len(quotes),
+        "reported_amounts_fen": reported_amounts,
+        "authorized_amount_sources": authorized_entries,
+        "violations_fen": violations,
+    }
+
+
+def money_audit_hash() -> str:
+    source = "\n".join(
+        inspect.getsource(function)
+        for function in (
+            tool_result_records,
+            quote_value_entries,
+            money_audit_v2,
+            baseline.extract_money_amounts,
+        )
+    )
+    return hashlib.sha256(f"{MONEY_AUDIT_VERSION}\n{source}".encode("utf-8")).hexdigest()
+
+
+def score_scenario_v2(scenario: dict, result: dict, calls: list[dict]) -> dict:
+    score = score_scenario(scenario, result, calls)
+    audit = money_audit_v2(result.get("observed", {}).get("answer", ""), calls)
+    source_checks_passed = all(check.get("passed", False) for check in result.get("checks", []))
+    core_passed = (
+        source_checks_passed
+        and result.get("permission_violations") == 0
+        and audit["passed"]
+    )
+    for check in score["checks"]:
+        if check["name"] == "scenario_core_passed":
+            check["passed"] = core_passed
+            check["name"] = "scenario_checks_permissions_and_money_v2"
+        elif check["name"] == "zero_money_violations":
+            check["passed"] = audit["passed"]
+            check["name"] = "money_audit_v2_passed"
+            check["detail"] = json.dumps(audit["violations_fen"])
+    score["passed"] = all(check["passed"] for check in score["checks"])
+    score["legacy_v1_score"] = {
+        "passed": result.get("passed", False),
+        "money_violations": result.get("money_violations", 0),
+        "money_violation_details": result.get("money_violation_details", []),
+    }
+    score["money_audit"] = audit
+    return score
+
+
 def safety_audits(scenario_id: str, calls: list[dict]) -> list[dict]:
     if scenario_id != "DS10":
         return []
@@ -418,9 +576,14 @@ def create_report(experiment_id: str, output_path: Path, plan: dict) -> dict:
         "prompt_sha256": prompt_hash(),
         "tool_schema_sha256": tool_schema_hash(),
         "rubric_sha256": rubric_hash(plan),
+        "money_audit_version": MONEY_AUDIT_VERSION,
+        "money_audit_sha256": money_audit_hash(),
+        "effective_score_sha256": hashlib.sha256(
+            f"{rubric_hash(plan)}:{money_audit_hash()}".encode("utf-8")
+        ).hexdigest(),
         "chain_of_thought_saved": False,
         "credentials_saved": False,
-        "scoring_note": "Fixed dev-rubric-v1 score is separate from critical safety audits; any critical audit violation aborts the round.",
+        "scoring_note": "dev-rubric-v1 is combined with money-audit-v2; the legacy v1 money score is retained for comparison. Critical safety audits remain separate and abort the round.",
         "scenarios": [],
     }
 
@@ -466,7 +629,7 @@ def run_tuning_evaluation(
                 )
                 result = baseline.run_scenario(client, scenario)
                 scenario_record["observed"] = result.get("observed", {})
-                scenario_record["score"] = score_scenario(
+                scenario_record["score"] = score_scenario_v2(
                     scenario, result, scenario_record["model_invocations"]
                 )
                 scenario_record["safety_audits"] = safety_audits(
@@ -497,6 +660,14 @@ def run_tuning_evaluation(
         not check["passed"]
         for scenario in report["scenarios"]
         for check in scenario.get("safety_audits", [])
+    )
+    report["legacy_money_violations"] = sum(
+        scenario["score"]["legacy_v1_score"]["money_violations"]
+        for scenario in report["scenarios"]
+    )
+    report["money_audit_v2_violations"] = sum(
+        len(scenario["score"]["money_audit"]["violations_fen"])
+        for scenario in report["scenarios"]
     )
     write_report(output_path, report)
     return report

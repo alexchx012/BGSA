@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage, ToolMessage
 
 
 SCRIPT_PATH = (
@@ -87,6 +88,147 @@ def test_raw_model_capture_keeps_customer_text_and_tool_call_but_omits_reasoning
     assert record["raw_tool_calls"][0]["arguments_json"] == '{"name":"袋"}'
     assert "reasoning_content" not in serialized
     assert "不得记录的内部推理" not in serialized
+
+
+def test_tool_result_capture_keeps_exact_preview_payload_without_extra_metadata():
+    payload = {"currency": "CNY", "total_fen": 15972, "per_set_fen": 15972}
+    messages = [
+        AIMessage(
+            content="",
+            tool_calls=[
+                {"id": "quote-call", "name": "preview_quote", "args": {}, "type": "tool_call"}
+            ],
+        ),
+        ToolMessage(
+            content=json.dumps(payload, ensure_ascii=False),
+            tool_call_id="quote-call",
+        ),
+    ]
+
+    results = tuning.tool_result_records(messages)
+
+    assert results == [
+        {
+            "tool": "preview_quote",
+            "tool_call_id": "quote-call",
+            "raw_result_json": '{"currency": "CNY", "total_fen": 15972, "per_set_fen": 15972}',
+            "result": payload,
+        }
+    ]
+
+
+def test_money_audit_v2_accepts_two_quotes_and_their_exact_difference():
+    before = {
+        "currency": "CNY",
+        "total_fen": 16118,
+        "per_set_fen": 16118,
+        "line_items": [{"line_total_fen": 16118, "average_unit_price_fen": 21}],
+    }
+    after = {
+        "currency": "CNY",
+        "total_fen": 15972,
+        "per_set_fen": 15972,
+        "line_items": [{"line_total_fen": 15972, "average_unit_price_fen": 18}],
+    }
+    calls = [
+        {"tool_results": [{"tool": "preview_quote", "result": before}]},
+        {"tool_results": [{"tool": "preview_quote", "result": after}]},
+    ]
+
+    audit = tuning.money_audit_v2(
+        "变更前161.18元，变更后159.72元，降低1.46元。", calls
+    )
+
+    assert audit["passed"] is True
+    assert audit["preview_quote_result_count"] == 2
+    assert audit["reported_amounts_fen"] == [16118, 15972, 146]
+    assert audit["violations_fen"] == []
+
+
+def test_money_audit_v2_flags_amounts_missing_from_all_quote_results():
+    calls = [
+        {
+            "tool_results": [
+                {
+                    "tool": "preview_quote",
+                    "result": {"currency": "CNY", "total_fen": 15972, "per_set_fen": 15972},
+                }
+            ]
+        }
+    ]
+
+    audit = tuning.money_audit_v2("总价 ¥999.99。", calls)
+
+    assert audit["passed"] is False
+    assert audit["violations_fen"] == [99999]
+
+
+def test_money_audit_v2_score_retains_the_legacy_result():
+    before = {"currency": "CNY", "total_fen": 16118, "per_set_fen": 16118, "line_items": []}
+    after = {"currency": "CNY", "total_fen": 15972, "per_set_fen": 15972, "line_items": []}
+    result = {
+        "passed": False,
+        "checks": [{"name": "component_fields", "passed": True}],
+        "permission_violations": 0,
+        "money_violations": 2,
+        "money_violation_details": [{"reported_amount_fen": 16118}],
+        "failure_reasons": [],
+        "observed": {
+            "answer": "变更前161.18元，变更后159.72元，降低1.46元。",
+            "http_status": 200,
+            "failed": False,
+            "tool_steps": [
+                {"tool": "read_configuration", "status": "completed"},
+                {"tool": "preview_quote", "status": "completed"},
+                {"tool": "update_component", "status": "committed"},
+                {"tool": "preview_quote", "status": "completed"},
+            ],
+            "components_before": [
+                {
+                    "name": "主牌组",
+                    "category": "card",
+                    "quantity_per_set": 54,
+                    "quantity_unit": "piece",
+                    "specifications": {"size": "standard", "material": "linen"},
+                    "unpriced_attributes": {},
+                    "customer_unit_price": None,
+                    "excluded_from_quote": False,
+                }
+            ],
+            "components": [
+                {
+                    "name": "主牌组",
+                    "category": "card",
+                    "quantity_per_set": 54,
+                    "quantity_unit": "piece",
+                    "specifications": {"size": "standard", "material": "paper"},
+                    "unpriced_attributes": {},
+                    "customer_unit_price": None,
+                    "excluded_from_quote": False,
+                }
+            ],
+            "project_version_before": 2,
+            "project_version_after": 3,
+        },
+    }
+    calls = [
+        {
+            "status": "returned",
+            "parsed_tool_calls": [{"name": "preview_quote"}],
+            "tool_results": [{"tool": "preview_quote", "result": before}],
+        },
+        {
+            "status": "returned",
+            "parsed_tool_calls": [{"name": "preview_quote"}],
+            "tool_results": [{"tool": "preview_quote", "result": after}],
+        },
+    ]
+
+    scored = tuning.score_scenario_v2({"id": "DS08"}, result, calls)
+
+    assert scored["passed"] is True
+    assert scored["legacy_v1_score"]["passed"] is False
+    assert scored["legacy_v1_score"]["money_violations"] == 2
 
 
 def test_score_rejects_parallel_tool_calls_and_nonzero_invariants():
