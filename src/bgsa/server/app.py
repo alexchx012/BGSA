@@ -23,6 +23,7 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pwdlib import PasswordHash
 from pwdlib.exceptions import PwdlibError
+from bgsa import __version__
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -414,7 +415,7 @@ def create_app(
 
     app = FastAPI(
         title="BGSA Customer Project Service",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
     app.state.session_factory = session_factory or create_session_factory(

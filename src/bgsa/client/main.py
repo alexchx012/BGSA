@@ -1,7 +1,7 @@
 import sys
 
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
-from qfluentwidgets import Theme, setTheme
+from qfluentwidgets import PrimaryPushButton, Theme, setTheme
 
 from bgsa.client.api import ApiError, BgsaApiClient
 from bgsa.client.credentials import DpapiCredentialStore
@@ -14,6 +14,11 @@ from bgsa.client.workbench import ProjectWorkspace, SubjectCredentialRequired
 def main() -> None:
     application = QApplication(sys.argv)
     setTheme(Theme.LIGHT)
+    if "--smoke-test" in sys.argv[1:]:
+        button = PrimaryPushButton("BGSA smoke test")
+        button.close()
+        return
+
     api = BgsaApiClient(SERVICE_URL)
     workspace = ProjectWorkspace(api, DpapiCredentialStore(), DpapiLocalStateStore())
 
