@@ -4,6 +4,8 @@ import type { FormEvent } from "react";
 import type {
   AccessKeyIssued,
   AdminProject,
+  QuoteRulePreview,
+  QuoteRuleState,
   AdminSubject,
   TrialPolicy,
 } from "./api";
@@ -26,19 +28,27 @@ function App() {
   const [subjects, setSubjects] = useState<AdminSubject[]>([]);
   const [projects, setProjects] = useState<AdminProject[]>([]);
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
+  const [quoteRules, setQuoteRules] = useState<QuoteRuleState | null>(null);
+  const [ruleDraftText, setRuleDraftText] = useState("");
+  const [rulePreview, setRulePreview] = useState<QuoteRulePreview | null>(null);
+  const [ruleMessage, setRuleMessage] = useState("");
   const [oneTimeKey, setOneTimeKey] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const currentRuleVersion = quoteRules?.current_version;
 
   async function loadDashboard(sessionToken: string) {
-    const [policy, nextSubjects, nextProjects] = await Promise.all([
+    const [policy, nextSubjects, nextProjects, ruleState] = await Promise.all([
       request<TrialPolicy>("/admin/settings/trial", sessionToken),
       request<AdminSubject[]>("/admin/subjects", sessionToken),
       request<AdminProject[]>("/admin/projects", sessionToken),
+      request<QuoteRuleState>("/admin/quote-rules", sessionToken),
     ]);
     setTrialEnabled(policy.enabled);
     setSubjects(nextSubjects);
     setProjects(nextProjects);
+    setQuoteRules(ruleState);
+    setRuleDraftText(JSON.stringify(ruleState.draft_rules, null, 2));
     setQuotaDrafts(
       Object.fromEntries(nextSubjects.map((subject) => [subject.subject_id, `${subject.project_limit}`])),
     );
@@ -151,12 +161,92 @@ function App() {
     }
   }
 
+  async function saveQuoteRuleDraft() {
+    if (!token) return;
+    setBusy(true);
+    setRuleMessage("");
+    setRulePreview(null);
+    try {
+      const rules = JSON.parse(ruleDraftText) as Record<string, unknown>;
+      await send("/admin/quote-rules/draft", "PUT", token, { rules });
+      setRuleMessage("草稿已保存，尚未发布。");
+      await loadDashboard(token);
+    } catch (error) {
+      setRuleMessage(error instanceof Error ? error.message : "报价规则草稿无效。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function previewQuoteRuleDraft() {
+    if (!token) return;
+    setBusy(true);
+    setRuleMessage("");
+    try {
+      const rules = JSON.parse(ruleDraftText) as Record<string, unknown>;
+      await send("/admin/quote-rules/draft", "PUT", token, { rules });
+      const preview = await send<QuoteRulePreview>(
+        "/admin/quote-rules/preview",
+        "POST",
+        token,
+        {},
+      );
+      setRulePreview(preview);
+      setRuleMessage("示例差异已计算，当前生效规则未改变。");
+      await loadDashboard(token);
+    } catch (error) {
+      setRuleMessage(error instanceof Error ? error.message : "无法预览报价规则。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publishQuoteRuleDraft() {
+    if (!token || !quoteRules || !rulePreview) return;
+    if (rulePreview.current_version !== quoteRules.current_version) {
+      setRuleMessage("当前规则版本已变化，请重新预览后再发布。");
+      setRulePreview(null);
+      return;
+    }
+    setBusy(true);
+    setRuleMessage("");
+    try {
+      await send("/admin/quote-rules/publish", "POST", token, {});
+      setRulePreview(null);
+      setRuleMessage("已发布新的不可变规则版本。历史报价保持原版本。");
+      await loadDashboard(token);
+    } catch (error) {
+      setRuleMessage(error instanceof Error ? error.message : "规则发布失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rollBackQuoteRules(version: string) {
+    if (!token) return;
+    setBusy(true);
+    setRuleMessage("");
+    try {
+      await send(`/admin/quote-rules/versions/${version}/rollback`, "POST", token, {});
+      setRulePreview(null);
+      setRuleMessage(`已将 ${version} 的规则内容作为新版本发布。`);
+      await loadDashboard(token);
+    } catch (error) {
+      setRuleMessage(error instanceof Error ? error.message : "报价规则回退失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function logOut() {
     setToken(null);
     setView("login");
     setOneTimeKey(null);
     setSubjects([]);
     setProjects([]);
+    setQuoteRules(null);
+    setRulePreview(null);
+    setRuleMessage("");
   }
 
   if (view === "login") {
@@ -245,6 +335,7 @@ function App() {
         <p className="sidebar-caption">管理空间</p>
         <a className="nav-item active" href="#authorization">访问授权</a>
         <a className="nav-item" href="#projects">配置项目</a>
+        <a className="nav-item" href="#quote-rules">报价规则</a>
         <div className="sidebar-footer">
           <span className="status-dot" />安全会话已连接
           <button className="text-button" onClick={logOut} type="button">退出登录</button>
@@ -358,6 +449,67 @@ function App() {
             {projects.length === 0 && <p className="empty-state">还没有配置项目。</p>}
           </div>
         </section>
+        <section className="panel quote-rule-panel" id="quote-rules">
+          <div className="panel-heading">
+            <div><p className="section-kicker">模拟计价</p><h2>报价规则版本</h2></div>
+            {quoteRules && <span className="subtle-count">当前生效规则 {quoteRules.current_version}</span>}
+          </div>
+          <div className="quote-rule-editor">
+            <p className="muted">
+              修改草稿不会改变客户报价。保存后先查看示例差异，再明确发布不可变版本。
+            </p>
+            <label className="rule-json-label" htmlFor="quote-rule-draft">
+              报价规则草稿 JSON
+            </label>
+            <textarea
+              id="quote-rule-draft"
+              aria-label="报价规则草稿 JSON"
+              className="rule-json-editor"
+              spellCheck={false}
+              value={ruleDraftText}
+              onChange={(event) => {
+                setRuleDraftText(event.target.value);
+                setRulePreview(null);
+              }}
+            />
+            <div className="action-group rule-actions">
+              <button className="small-button" disabled={busy} onClick={() => void saveQuoteRuleDraft()} type="button">
+                保存草稿
+              </button>
+              <button className="small-button" disabled={busy} onClick={() => void previewQuoteRuleDraft()} type="button">
+                预览示例差异
+              </button>
+              <button className="primary-button compact-button" disabled={busy || !rulePreview} onClick={() => void publishQuoteRuleDraft()} type="button">
+                发布新版本
+              </button>
+            </div>
+            {ruleMessage && <p className="notice" role="status">{ruleMessage}</p>}
+            {rulePreview && <div className="rule-preview" aria-label="报价规则预览结果">
+              <h3>基于 {rulePreview.current_version} 的示例差异</h3>
+              {rulePreview.previews.map((preview) => <p key={preview.example_index}>
+                示例 {preview.example_index + 1} · 当前 {formatCurrency(preview.current_quote.total_fen)} · 草稿 {formatCurrency(preview.draft_quote.total_fen)} · 差额 {formatCurrency(preview.difference_fen, true)}
+              </p>)}
+            </div>}
+            <div className="table-wrap">
+              <table className="rule-version-table">
+                <thead><tr><th>规则版本</th><th>发布时间</th><th>来源版本</th><th>操作</th></tr></thead>
+                <tbody>
+                  {(quoteRules?.versions ?? []).map((version) => <tr key={version.version}>
+                    <td>{version.version}{version.version === currentRuleVersion ? " · 当前" : ""}</td>
+                    <td>{version.published_at}</td>
+                    <td>{version.source_version ?? "初始规则"}</td>
+                    <td>{version.version !== currentRuleVersion && <button
+                      className="link-button"
+                      disabled={busy}
+                      onClick={() => void rollBackQuoteRules(version.version)}
+                      type="button"
+                    >发布此版本内容作为新版本</button>}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
         <footer className="page-footer">BGSA 管理控制台 <span>·</span> 客户内容仅按授权边界处理</footer>
       </section>
 
@@ -378,3 +530,12 @@ function App() {
 }
 
 export default App;
+
+function formatCurrency(amountFen: number, includeSign = false): string {
+  const amount = (amountFen / 100).toLocaleString("zh-CN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+  const sign = includeSign && amountFen > 0 ? "+" : "";
+  return `${sign}¥${amount}`;
+}

@@ -106,6 +106,9 @@ class WorkbenchWindow(QMainWindow):
         self.quote_status_label = QLabel("选择配置项目后查看报价状态。")
         self.quote_status_label.setWordWrap(True)
         layout.addWidget(self.quote_status_label)
+        self.quote_rule_version_label = QLabel("当前报价规则版本：simulated-v1")
+        self.quote_rule_version_label.setWordWrap(True)
+        layout.addWidget(self.quote_rule_version_label)
 
         self.preview_quote_button = PrimaryPushButton("预览报价")
         self.preview_quote_button.clicked.connect(self._preview_quote)
@@ -406,6 +409,10 @@ class WorkbenchWindow(QMainWindow):
         blockers = quote_state.get("blocking_fields", [])
         current_quote = quote_state.get("current_quote")
         history = quote_state.get("history", [])
+        active_rule_version = quote_state.get("current_rule_version", "simulated-v1")
+        self.quote_rule_version_label.setText(
+            f"当前报价规则版本：{active_rule_version}。每条历史报价保留其创建时的版本。"
+        )
         if blockers:
             descriptions = [
                 f"{item['component_name']}缺少{item['label']}" for item in blockers

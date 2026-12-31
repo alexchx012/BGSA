@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -30,6 +31,9 @@ from bgsa.server.database import (
     OperationReceipt,
     Project,
     Quote,
+    QuoteRuleDraft,
+    QuoteRuleState,
+    QuoteRuleVersion,
     Subject,
     SubjectAccess,
     TrialPolicy,
@@ -48,6 +52,8 @@ from bgsa.server.bom import (
 from bgsa.server.quotes import (
     DEFAULT_RULE_VERSION,
     calculate_quote,
+    default_quote_rules,
+    normalize_quote_rules,
     quote_blockers,
     quote_input_snapshot,
 )
@@ -96,6 +102,22 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: int = Field(ge=1)
+
+
+class QuoteRuleDraftUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rules: dict[str, Any]
+
+
+class QuoteRulePreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    examples: list[dict[str, Any]] = Field(default_factory=list, max_length=10)
+
+
+class QuoteRuleRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
 
 class ProjectSummary(BaseModel):
@@ -223,6 +245,7 @@ def create_app(
                 session.add(policy)
             elif trial_mode is not None:
                 policy.enabled = configured_trial_mode
+            initialize_quote_rules(session)
             if bootstrap_username and bootstrap_password:
                 admin = session.scalar(
                     select(AdminAccount).where(AdminAccount.username == bootstrap_username)
@@ -819,12 +842,16 @@ def create_app(
         current_snapshot = quote_input_snapshot(bom)
         content = project.content if isinstance(project.content, dict) else {}
         current_quote_id = content.get("current_quote_id")
+        rule_state = session.get(QuoteRuleState, 1)
+        current_rule_version = (
+            rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
+        )
         current_quote = session.get(Quote, current_quote_id) if current_quote_id else None
         if (
             current_quote is not None
             and (
                 current_quote.project_id != project.id
-                or current_quote.rule_version != DEFAULT_RULE_VERSION
+                or current_quote.rule_version != current_rule_version
                 or current_quote.input_snapshot != current_snapshot
                 or blocking_fields
             )
@@ -843,6 +870,7 @@ def create_app(
         current_view = quote_view(current_quote, True) if current_quote else None
         return {
             "project_version": project.version,
+            "current_rule_version": current_rule_version,
             "current_quote": current_view,
             "history": history,
             "blocking_fields": blocking_fields,
@@ -872,7 +900,11 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"code": "quote_blocked", "blocking_fields": blockers},
             )
-        quote = calculate_quote(bom)
+        rule_state = session.get(QuoteRuleState, 1)
+        rule_version = rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
+        published = session.get(QuoteRuleVersion, rule_version)
+        rules = published.rules if published is not None else default_quote_rules()
+        quote = calculate_quote(bom, rules=rules, rule_version=rule_version)
         return {**quote, "project_version": project.version, "is_preview": True}
 
     @app.post("/projects/{project_id}/quotes")
@@ -918,7 +950,11 @@ def create_app(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"code": "quote_blocked", "blocking_fields": blockers},
             )
-        calculated = calculate_quote(bom)
+        rule_state = session.get(QuoteRuleState, 1)
+        rule_version = rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
+        published = session.get(QuoteRuleVersion, rule_version)
+        rules = published.rules if published is not None else default_quote_rules()
+        calculated = calculate_quote(bom, rules=rules, rule_version=rule_version)
         quote_id = str(uuid4())
         created_at = utc_now()
         new_content = dict(project.content) if isinstance(project.content, dict) else {}
@@ -1143,6 +1179,176 @@ def create_app(
         policy = session.get(TrialPolicy, 1)
         return TrialPolicyView(enabled=policy.enabled if policy else app.state.trial_mode)
 
+    @app.get("/admin/quote-rules")
+    def read_quote_rules(
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        state = ensure_quote_rule_state(session)
+        current_version = session.get(QuoteRuleVersion, state.current_version)
+        draft = session.get(QuoteRuleDraft, 1)
+        versions = session.scalars(
+            select(QuoteRuleVersion).order_by(QuoteRuleVersion.published_at.desc())
+        )
+        return {
+            "current_version": current_version.version,
+            "current_rules": current_version.rules,
+            "draft_rules": draft.rules,
+            "draft_based_on_version": draft.based_on_version,
+            "versions": [quote_rule_version_view(version) for version in versions],
+        }
+
+    @app.put("/admin/quote-rules/draft")
+    def update_quote_rule_draft(
+        payload: QuoteRuleDraftUpdate,
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        state = ensure_quote_rule_state(session)
+        try:
+            rules = normalize_quote_rules(payload.rules)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "quote_rules_invalid", "reason": str(error)},
+            ) from error
+        draft = session.get(QuoteRuleDraft, 1)
+        if draft.based_on_version != state.current_version:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "quote_rule_draft_outdated",
+                    "current_version": state.current_version,
+                },
+            )
+        draft.rules = rules
+        draft.updated_at = utc_now()
+        draft.preview_hash = None
+        draft.previewed_at = None
+        session.commit()
+        return {
+            "draft_rules": draft.rules,
+            "draft_based_on_version": draft.based_on_version,
+        }
+
+    @app.post("/admin/quote-rules/preview")
+    def preview_quote_rule_draft(
+        payload: QuoteRulePreviewRequest,
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        state = ensure_quote_rule_state(session)
+        draft = session.get(QuoteRuleDraft, 1)
+        if draft.based_on_version != state.current_version:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "quote_rule_draft_outdated",
+                    "current_version": state.current_version,
+                },
+            )
+        current_version = session.get(QuoteRuleVersion, state.current_version)
+        examples = payload.examples or [default_quote_preview_example()]
+        previews = []
+        for index, example in enumerate(examples):
+            try:
+                current_quote = calculate_quote(
+                    example,
+                    rules=current_version.rules,
+                    rule_version=current_version.version,
+                )
+                draft_quote = calculate_quote(
+                    example,
+                    rules=draft.rules,
+                    rule_version="draft",
+                )
+            except (KeyError, TypeError, ValueError) as error:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={
+                        "code": "quote_rule_preview_invalid_example",
+                        "example_index": index,
+                    },
+                ) from error
+            previews.append(
+                {
+                    "example_index": index,
+                    "current_quote": current_quote,
+                    "draft_quote": draft_quote,
+                    "difference_fen": draft_quote["total_fen"] - current_quote["total_fen"],
+                }
+            )
+        draft.preview_hash = quote_rule_preview_fingerprint(
+            draft.rules, state.current_version
+        )
+        draft.previewed_at = utc_now()
+        session.commit()
+        return {
+            "current_version": current_version.version,
+            "example_count": len(previews),
+            "previews": previews,
+        }
+
+    @app.post("/admin/quote-rules/publish", status_code=status.HTTP_201_CREATED)
+    def publish_quote_rule_draft(
+        payload: QuoteRuleRollbackRequest,
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        admin, _ = current
+        state = ensure_quote_rule_state(session)
+        draft = session.get(QuoteRuleDraft, 1)
+        if draft.based_on_version != state.current_version:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "quote_rule_draft_outdated",
+                    "current_version": state.current_version,
+                },
+            )
+        if draft.preview_hash != quote_rule_preview_fingerprint(
+            draft.rules, state.current_version
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "quote_rule_preview_required"},
+            )
+        version = publish_quote_rules(
+            session,
+            state=state,
+            rules=draft.rules,
+            admin_id=admin.id,
+            source_version=None,
+        )
+        return quote_rule_version_view(version)
+
+    @app.post(
+        "/admin/quote-rules/versions/{source_version}/rollback",
+        status_code=status.HTTP_201_CREATED,
+    )
+    def rollback_quote_rule_version(
+        source_version: str,
+        payload: QuoteRuleRollbackRequest,
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        admin, _ = current
+        state = ensure_quote_rule_state(session)
+        source = session.get(QuoteRuleVersion, source_version)
+        if source is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "quote_rule_version_not_found"},
+            )
+        version = publish_quote_rules(
+            session,
+            state=state,
+            rules=source.rules,
+            admin_id=admin.id,
+            source_version=source.version,
+        )
+        return quote_rule_version_view(version)
+
     @app.put("/admin/settings/trial", response_model=TrialPolicyView)
     def update_trial_policy(
         payload: TrialPolicyUpdate,
@@ -1336,6 +1542,119 @@ def verify_password(candidate: str, stored_hash: str) -> bool:
         return password_hash.verify(candidate, stored_hash)
     except PwdlibError:
         return False
+
+
+def initialize_quote_rules(session: Session) -> None:
+    if session.get(QuoteRuleState, 1) is not None:
+        return
+    initial_rules = default_quote_rules()
+    session.add(
+        QuoteRuleVersion(
+            version=DEFAULT_RULE_VERSION,
+            rules=initial_rules,
+            published_by=None,
+            published_at=utc_now(),
+            source_version=None,
+        )
+    )
+    session.add(QuoteRuleState(id=1, current_version=DEFAULT_RULE_VERSION))
+    session.add(
+        QuoteRuleDraft(
+            id=1,
+            rules=initial_rules,
+            based_on_version=DEFAULT_RULE_VERSION,
+            updated_at=utc_now(),
+        )
+    )
+
+
+def ensure_quote_rule_state(session: Session) -> QuoteRuleState:
+    state = session.get(QuoteRuleState, 1)
+    if state is None:
+        initialize_quote_rules(session)
+        session.flush()
+        state = session.get(QuoteRuleState, 1)
+    return state
+
+
+def publish_quote_rules(
+    session: Session,
+    *,
+    state: QuoteRuleState,
+    rules: dict[str, Any],
+    admin_id: str,
+    source_version: str | None,
+) -> QuoteRuleVersion:
+    versions = session.scalars(select(QuoteRuleVersion.version)).all()
+    version_numbers = [
+        int(match.group(1))
+        for version_name in versions
+        if (match := re.fullmatch(r"simulated-v(\d+)", version_name)) is not None
+    ]
+    next_version = f"simulated-v{max(version_numbers, default=0) + 1}"
+    published = QuoteRuleVersion(
+        version=next_version,
+        rules=deepcopy(rules),
+        published_by=admin_id,
+        published_at=utc_now(),
+        source_version=source_version,
+    )
+    state.current_version = next_version
+    draft = session.get(QuoteRuleDraft, 1)
+    if draft is None:
+        draft = QuoteRuleDraft(
+            id=1,
+            rules=deepcopy(rules),
+            based_on_version=next_version,
+            updated_at=utc_now(),
+        )
+        session.add(draft)
+    else:
+        draft.rules = deepcopy(rules)
+        draft.based_on_version = next_version
+        draft.updated_at = utc_now()
+        draft.preview_hash = None
+        draft.previewed_at = None
+    session.add(published)
+    session.commit()
+    session.refresh(published)
+    return published
+
+
+def quote_rule_preview_fingerprint(rules: dict[str, Any], current_version: str) -> str:
+    serialized = json.dumps(
+        {"rules": rules, "current_version": current_version},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def quote_rule_version_view(version: QuoteRuleVersion) -> dict[str, Any]:
+    return {
+        "version": version.version,
+        "rules": version.rules,
+        "published_by": version.published_by,
+        "published_at": version.published_at.isoformat(),
+        "source_version": version.source_version,
+    }
+
+
+def default_quote_preview_example() -> dict[str, Any]:
+    return {
+        "production_set_count": 1_000,
+        "items": [
+            {
+                "entry_id": "sample-card-deck",
+                "category": "card",
+                "name": "标准示例卡牌",
+                "quantity_per_set": 100,
+                "total_quantity": 100_000,
+                "specifications": {"size": "standard", "material": "paper"},
+                "unpriced_attributes": {},
+            }
+        ],
+    }
 
 
 def normalize_datetime(value: datetime) -> datetime:

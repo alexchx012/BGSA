@@ -1,5 +1,5 @@
 from copy import deepcopy
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
 
 
@@ -116,14 +116,74 @@ def quote_blockers(bom: dict[str, Any]) -> list[dict[str, str]]:
     return blockers
 
 
-def calculate_quote(bom: dict[str, Any]) -> dict[str, Any]:
+def default_quote_rules() -> dict[str, Any]:
+    return {
+        "base_unit_price_fen": dict(BASE_UNIT_PRICE_FEN),
+        "setup_fee_fen": dict(SETUP_FEE_FEN),
+        "quantity_tiers": [
+            {"last_set": tier["last_set"], "factor": _decimal_text(tier["factor"])}
+            for tier in QUANTITY_TIERS
+        ],
+        "specification_factors": deepcopy(SPECIFICATION_FACTORS),
+        "assumed_specifications": deepcopy(ASSUMED_SPECIFICATIONS),
+        "rulebook_page_factor": {"page_divisor": 24, "minimum_factor": "0.80"},
+    }
+
+
+def normalize_quote_rules(rules: Any) -> dict[str, Any]:
+    if not isinstance(rules, dict):
+        raise ValueError("报价规则必须是对象")
+
+    expected_keys = {
+        "base_unit_price_fen",
+        "setup_fee_fen",
+        "quantity_tiers",
+        "specification_factors",
+        "assumed_specifications",
+        "rulebook_page_factor",
+    }
+    if set(rules) != expected_keys:
+        raise ValueError("报价规则字段不完整或包含未知字段")
+
+    categories = set(BASE_UNIT_PRICE_FEN)
+    base_prices = _normalize_integer_map(rules["base_unit_price_fen"], categories, "基础单价", 1)
+    setup_fees = _normalize_integer_map(rules["setup_fee_fen"], categories, "开机费", 0)
+    tiers = _normalize_quantity_tiers(rules["quantity_tiers"])
+    specification_factors = _normalize_specification_factors(rules["specification_factors"])
+    assumed_specifications = _normalize_assumed_specifications(rules["assumed_specifications"])
+    page_factor = rules["rulebook_page_factor"]
+    if not isinstance(page_factor, dict) or set(page_factor) != {"page_divisor", "minimum_factor"}:
+        raise ValueError("规则书页数系数无效")
+    divisor = page_factor["page_divisor"]
+    if type(divisor) is not int or divisor <= 0:
+        raise ValueError("规则书页数系数分母必须是正整数")
+    minimum = _normalize_factor(page_factor["minimum_factor"], "规则书最低页数系数")
+
+    return {
+        "base_unit_price_fen": base_prices,
+        "setup_fee_fen": setup_fees,
+        "quantity_tiers": tiers,
+        "specification_factors": specification_factors,
+        "assumed_specifications": assumed_specifications,
+        "rulebook_page_factor": {"page_divisor": divisor, "minimum_factor": minimum},
+    }
+
+
+def calculate_quote(
+    bom: dict[str, Any],
+    rules: dict[str, Any] | None = None,
+    rule_version: str = DEFAULT_RULE_VERSION,
+) -> dict[str, Any]:
     blockers = quote_blockers(bom)
     if blockers:
         raise ValueError("报价阻塞字段尚未补齐")
 
+    active_rules = normalize_quote_rules(rules or default_quote_rules())
     input_snapshot = quote_input_snapshot(bom)
     production_set_count = input_snapshot["production_set_count"]
-    tier_segments = _production_tier_segments(production_set_count)
+    tier_segments = _production_tier_segments(
+        production_set_count, active_rules["quantity_tiers"]
+    )
     weighted_set_count = sum(
         Decimal(segment["set_count"]) * Decimal(segment["factor"])
         for segment in tier_segments
@@ -133,7 +193,9 @@ def calculate_quote(bom: dict[str, Any]) -> dict[str, Any]:
     for item in input_snapshot["items"]:
         effective_specifications = dict(item["specifications"])
         assumptions = []
-        for field, value in ASSUMED_SPECIFICATIONS.get(item["category"], {}).items():
+        for field, value in active_rules["assumed_specifications"].get(
+            item["category"], {}
+        ).items():
             if field not in effective_specifications:
                 effective_specifications[field] = value
                 assumptions.append(
@@ -141,18 +203,21 @@ def calculate_quote(bom: dict[str, Any]) -> dict[str, Any]:
                 )
 
         coefficient, coefficient_notes = _specification_coefficient(
-            item["category"], effective_specifications
+            item["category"],
+            effective_specifications,
+            active_rules["specification_factors"],
+            active_rules["rulebook_page_factor"],
         )
         assumptions.extend(coefficient_notes)
         quantity_per_set = item["quantity_per_set"]
         total_quantity = quantity_per_set * production_set_count
         variable_cost_fen = _round_fen(
-            Decimal(BASE_UNIT_PRICE_FEN[item["category"]])
+            Decimal(active_rules["base_unit_price_fen"][item["category"]])
             * coefficient
             * Decimal(quantity_per_set)
             * weighted_set_count
         )
-        setup_fee_fen = SETUP_FEE_FEN[item["category"]]
+        setup_fee_fen = active_rules["setup_fee_fen"][item["category"]]
         line_total_fen = variable_cost_fen + setup_fee_fen
         average_unit_price_fen = _round_fen(Decimal(variable_cost_fen) / Decimal(total_quantity))
         line_items.append(
@@ -163,7 +228,7 @@ def calculate_quote(bom: dict[str, Any]) -> dict[str, Any]:
                 "quantity_per_set": quantity_per_set,
                 "total_quantity": total_quantity,
                 "specifications_used": effective_specifications,
-                "base_unit_price_fen": BASE_UNIT_PRICE_FEN[item["category"]],
+                "base_unit_price_fen": active_rules["base_unit_price_fen"][item["category"]],
                 "specification_factor": _decimal_text(coefficient),
                 "quantity_tiers": deepcopy(tier_segments),
                 "average_unit_price_fen": average_unit_price_fen,
@@ -176,7 +241,7 @@ def calculate_quote(bom: dict[str, Any]) -> dict[str, Any]:
 
     total_fen = sum(item["line_total_fen"] for item in line_items)
     return {
-        "rule_version": DEFAULT_RULE_VERSION,
+        "rule_version": rule_version,
         "currency": CURRENCY,
         "production_set_count": production_set_count,
         "total_fen": total_fen,
@@ -204,12 +269,14 @@ def quote_input_snapshot(bom: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _production_tier_segments(production_set_count: int) -> list[dict[str, Any]]:
+def _production_tier_segments(
+    production_set_count: int, quantity_tiers: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
     segments = []
     first_set = 1
     remaining_sets = production_set_count
 
-    for tier in QUANTITY_TIERS:
+    for tier in quantity_tiers or default_quote_rules()["quantity_tiers"]:
         last_set = tier["last_set"]
         available_sets = remaining_sets if last_set is None else last_set - first_set + 1
         set_count = min(remaining_sets, available_sets)
@@ -219,7 +286,7 @@ def _production_tier_segments(production_set_count: int) -> list[dict[str, Any]]
                     "first_set": first_set,
                     "last_set": first_set + set_count - 1,
                     "set_count": set_count,
-                    "factor": _decimal_text(tier["factor"]),
+                    "factor": _decimal_text(Decimal(tier["factor"])),
                 }
             )
             first_set += set_count
@@ -231,11 +298,15 @@ def _production_tier_segments(production_set_count: int) -> list[dict[str, Any]]
 
 
 def _specification_coefficient(
-    category: str, specifications: dict[str, Any]
+    category: str,
+    specifications: dict[str, Any],
+    specification_factors: dict[str, Any] | None = None,
+    rulebook_page_factor: dict[str, Any] | None = None,
 ) -> tuple[Decimal, list[dict[str, str]]]:
     coefficient = Decimal("1.00")
     assumptions = []
-    factors = SPECIFICATION_FACTORS.get(category, {})
+    factors_by_category = specification_factors or SPECIFICATION_FACTORS
+    factors = factors_by_category.get(category, {})
 
     for field, value in specifications.items():
         options = factors.get(field)
@@ -256,7 +327,14 @@ def _specification_coefficient(
     if category == "rulebook":
         pages = specifications.get("page_count")
         if type(pages) is int:
-            coefficient *= max(Decimal("0.80"), Decimal(pages) / Decimal(24))
+            page_factor = rulebook_page_factor or {
+                "page_divisor": 24,
+                "minimum_factor": "0.80",
+            }
+            coefficient *= max(
+                Decimal(page_factor["minimum_factor"]),
+                Decimal(pages) / Decimal(page_factor["page_divisor"]),
+            )
 
     return coefficient, assumptions
 
@@ -268,3 +346,95 @@ def _round_fen(amount: Decimal) -> int:
 def _decimal_text(value: Decimal) -> str:
     rounded = value.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     return format(rounded.normalize(), "f")
+
+
+def _normalize_integer_map(value: Any, keys: set[str], label: str, minimum: int) -> dict[str, int]:
+    if not isinstance(value, dict) or set(value) != keys:
+        raise ValueError(f"{label}必须包含全部标准配件类别")
+    if any(type(amount) is not int or amount < minimum for amount in value.values()):
+        raise ValueError(f"{label}必须使用有效的整数分金额")
+    return {category: value[category] for category in sorted(keys)}
+
+
+def _normalize_quantity_tiers(value: Any) -> list[dict[str, Any]]:
+    if not isinstance(value, list) or not value:
+        raise ValueError("数量阶梯不能为空")
+
+    tiers = []
+    previous_last_set = 0
+    previous_factor = Decimal("Infinity")
+    for index, tier in enumerate(value):
+        if not isinstance(tier, dict) or set(tier) != {"last_set", "factor"}:
+            raise ValueError("数量阶梯字段无效")
+        last_set = tier["last_set"]
+        if last_set is not None and (type(last_set) is not int or last_set <= previous_last_set):
+            raise ValueError("数量阶梯边界必须严格递增")
+        if index < len(value) - 1 and last_set is None:
+            raise ValueError("仅最后一个数量阶梯可以没有上限")
+        if index == len(value) - 1 and last_set is not None:
+            raise ValueError("最后一个数量阶梯必须覆盖剩余数量")
+        factor = Decimal(_normalize_factor(tier["factor"], "数量阶梯系数"))
+        if factor > previous_factor:
+            raise ValueError("数量阶梯系数不能随数量增加而上升")
+        tiers.append({"last_set": last_set, "factor": _decimal_text(factor)})
+        if last_set is not None:
+            previous_last_set = last_set
+        previous_factor = factor
+    return tiers
+
+
+def _normalize_specification_factors(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != set(SPECIFICATION_FACTORS):
+        raise ValueError("规格系数必须覆盖标准配件类别")
+
+    result = {}
+    for category, fields in SPECIFICATION_FACTORS.items():
+        submitted_fields = value[category]
+        if not isinstance(submitted_fields, dict) or set(submitted_fields) != set(fields):
+            raise ValueError(f"{category}规格系数包含未知或缺失字段")
+        normalized_fields = {}
+        for field, allowed_values in fields.items():
+            submitted_values = submitted_fields[field]
+            if not isinstance(submitted_values, dict) or not submitted_values:
+                raise ValueError(f"{category}.{field}规格系数不能为空")
+            if set(submitted_values) != set(allowed_values):
+                raise ValueError(f"{category}.{field}规格系数必须保留全部已知选项")
+            normalized_fields[field] = {
+                option: _normalize_factor(factor, f"{category}.{field}.{option}")
+                for option, factor in sorted(submitted_values.items())
+            }
+        result[category] = normalized_fields
+    return result
+
+
+def _normalize_assumed_specifications(value: Any) -> dict[str, dict[str, str]]:
+    if not isinstance(value, dict):
+        raise ValueError("报价假设必须是对象")
+    result = {}
+    allowed_assumptions = {"card": {"finish"}, "wooden_piece": {"color"}}
+    for category, fields in value.items():
+        if category not in allowed_assumptions or not isinstance(fields, dict):
+            raise ValueError("报价假设配件类别无效")
+        normalized_fields = {}
+        for field, assumption in fields.items():
+            if (
+                field not in allowed_assumptions[category]
+                or not isinstance(assumption, str)
+                or not assumption.strip()
+            ):
+                raise ValueError("报价假设只能用于非阻塞字段且必须有值")
+            normalized_fields[field] = assumption.strip()
+        result[category] = normalized_fields
+    return result
+
+
+def _normalize_factor(value: Any, label: str) -> str:
+    if isinstance(value, bool):
+        raise ValueError(f"{label}必须是正数")
+    try:
+        factor = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError) as error:
+        raise ValueError(f"{label}必须是正数") from error
+    if not factor.is_finite() or factor <= 0:
+        raise ValueError(f"{label}必须是正数")
+    return _decimal_text(factor)

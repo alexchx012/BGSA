@@ -224,6 +224,30 @@ th:first-child, td:first-child { padding-left: 20px; }
 
 .project-panel { margin-top: 17px; }
 
+.quote-rule-editor { padding: 16px 20px 20px; }
+
+.quote-rule-editor > .muted { margin: 0 0 12px; font-size: 12px; }
+
+.rule-json-label { display: block; margin: 0 0 7px; color: #56665d; font-size: 11px; font-weight: 700; }
+
+.rule-json-editor { width: 100%; min-height: 270px; resize: vertical; padding: 13px; border: 1px solid #dfe8e2; border-radius: 9px; background: #fafcfb; color: #33443a; font: 11px/1.55 ui-monospace, Consolas, monospace; outline: none; }
+
+.rule-json-editor:focus { border-color: #72a68b; box-shadow: 0 0 0 3px rgba(92, 153, 119, 0.11); }
+
+.rule-actions { margin-top: 11px; }
+
+.compact-button { padding: 7px 11px; font-size: 10px; }
+
+.quote-rule-editor .notice { margin: 12px 0 0; }
+
+.rule-preview { margin-top: 13px; padding: 13px 15px; border: 1px solid #d9e9df; border-radius: 9px; background: #f5faf7; }
+
+.rule-preview h3 { margin: 0 0 8px; color: #42574b; font-size: 12px; }
+
+.rule-preview p { margin: 4px 0; color: #68776e; font-size: 11px; }
+
+.rule-version-table { min-width: 540px; margin-top: 15px; }
+
 .project-list { padding: 0 20px; }
 
 .project-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #f0f3f1; }

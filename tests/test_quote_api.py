@@ -37,6 +37,7 @@ def test_quote_preview_reports_blockers_without_saving_or_advancing_project(tmp_
     ]
     assert quotes["history"] == []
     assert quotes["current_quote"] is None
+    assert quotes["current_rule_version"] == "simulated-v1"
     assert quotes["needs_recalculation"] is True
     assert latest_project["version"] == version
 
