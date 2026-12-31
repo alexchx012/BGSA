@@ -2420,15 +2420,17 @@ def initialize_quote_rules(session: Session) -> None:
     if session.get(QuoteRuleState, 1) is not None:
         return
     initial_rules = default_quote_rules()
-    session.add(
-        QuoteRuleVersion(
-            version=DEFAULT_RULE_VERSION,
-            rules=initial_rules,
-            published_by=None,
-            published_at=utc_now(),
-            source_version=None,
+    if session.get(QuoteRuleVersion, DEFAULT_RULE_VERSION) is None:
+        session.add(
+            QuoteRuleVersion(
+                version=DEFAULT_RULE_VERSION,
+                rules=initial_rules,
+                published_by=None,
+                published_at=utc_now(),
+                source_version=None,
+            )
         )
-    )
+        session.flush()
     session.add(QuoteRuleState(id=1, current_version=DEFAULT_RULE_VERSION))
     session.add(
         QuoteRuleDraft(

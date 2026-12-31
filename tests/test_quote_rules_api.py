@@ -2,8 +2,10 @@ from copy import deepcopy
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import event, select
 
 from bgsa.server.app import create_app
+from bgsa.server.database import QuoteRuleDraft, QuoteRuleState, QuoteRuleVersion
 
 
 def test_admin_can_preview_publish_and_roll_back_quote_rule_versions(tmp_path):
@@ -130,6 +132,32 @@ def test_quote_rule_write_routes_require_changed_admin_session(tmp_path):
     assert preview.status_code == 401
     assert publish.status_code == 401
     assert rollback.status_code == 401
+
+
+def test_default_quote_rule_seed_is_foreign_key_safe_and_idempotent(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'quote-rule-seed.db'}", trial_mode=True)
+    engine = app.state.session_factory.kw["bind"]
+
+    @event.listens_for(engine, "connect")
+    def enable_sqlite_foreign_keys(connection, _record):
+        connection.execute("PRAGMA foreign_keys=ON")
+
+    with TestClient(app):
+        pass
+
+    with TestClient(app):
+        with app.state.session_factory() as session:
+            state = session.get(QuoteRuleState, 1)
+            version = session.get(QuoteRuleVersion, "simulated-v1")
+            draft = session.get(QuoteRuleDraft, 1)
+            version_count = len(session.scalars(select(QuoteRuleVersion.version)).all())
+
+    assert state is not None
+    assert state.current_version == "simulated-v1"
+    assert version is not None
+    assert draft is not None
+    assert draft.based_on_version == "simulated-v1"
+    assert version_count == 1
 
 
 def _admin_headers(client: TestClient) -> dict[str, str]:
