@@ -432,6 +432,14 @@ def chat_cancel_candidate_message(message: str) -> bool:
     return normalized in {"取消", "取消候选操作", "不确认", "重新选择"}
 
 
+def chat_candidate_correction_message(message: str) -> bool:
+    normalized = "".join(message.split()).strip("。.!！")
+    return any(
+        marker in normalized
+        for marker in ("改成", "改为", "换成", "改尺寸", "不对", "不要这个")
+    )
+
+
 def chat_candidate_field_value(arguments: dict[str, Any], path: str) -> Any:
     value: Any = arguments
     for part in path.split("."):
@@ -1589,7 +1597,13 @@ def create_app(
             and existing_candidate.subject_id == subject.id
             and not confirming_candidate
             and not chat_cancel_candidate_message(payload.message)
+            and not chat_candidate_correction_message(payload.message)
             and existing_candidate.project_version == project.version
+        )
+        cancelling_candidate = (
+            existing_candidate is not None
+            and existing_candidate.subject_id == subject.id
+            and chat_cancel_candidate_message(payload.message)
         )
         if existing_candidate is not None and confirming_candidate:
             if existing_candidate.project_version != project.version:
@@ -1899,6 +1913,9 @@ def create_app(
             response_body = turn.question("confirmation", fields, pending)
             response_body["answer"] += "请回复“确认”或“取消候选操作”。"
             response_body["response"]["answer"] = response_body["answer"]
+            status_code = status.HTTP_200_OK
+        elif cancelling_candidate:
+            response_body = turn.response("result", "候选操作已取消，未更改配置。")
             status_code = status.HTTP_200_OK
         elif confirmed_candidate is None:
             model_factory = request.app.state.chat_model_factory

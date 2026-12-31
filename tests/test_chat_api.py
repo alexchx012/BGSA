@@ -275,10 +275,107 @@ def test_explicit_confirmation_commits_the_same_pending_candidate(tmp_path):
     assert "取消候选操作" in ambiguous_confirmation.json()["answer"]
     assert confirmed.status_code == 200
     assert confirmed.json()["response"]["type"] == "committed"
+    assert bom["items"][0]["entry_id"] not in confirmed.text
     assert model.call_count == 1
     assert bom["items"][0]["specifications"]["size"] == "standard"
     assert bom["items"][0]["field_sources"]["specifications.size"] == "explicit"
     assert bom["project_version"] == 2
+
+
+def test_correction_of_pending_candidate_cancels_old_candidate_and_reprocesses(tmp_path):
+    first_candidate = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+            "field_sources": {
+                "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                "specifications.size": "inferred", "specifications.material": "explicit",
+            },
+        },
+        "id": "old-card-candidate",
+    }])
+    corrected_add = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "large", "material": "paper"},
+            "field_sources": {
+                "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                "specifications.size": "explicit", "specifications.material": "explicit",
+            },
+        },
+        "id": "corrected-card-candidate",
+    }])
+    model = ScriptedModel([first_candidate, corrected_add, final("committed")])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'correct-pending-candidate.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        initial = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "增加主牌组"},
+        )
+        corrected = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "尺寸改成 large"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert initial.json()["response"]["type"] == "confirmation"
+    assert corrected.status_code == 200
+    assert corrected.json()["response"]["type"] == "committed"
+    assert bom["items"][0]["specifications"]["size"] == "large"
+
+
+def test_explicit_cancellation_does_not_call_model_or_write(tmp_path):
+    candidate = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+            "field_sources": {
+                "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                "specifications.size": "inferred", "specifications.material": "explicit",
+            },
+        },
+        "id": "cancel-card-candidate",
+    }])
+    model = ScriptedModel([candidate, AIMessage(content="", tool_calls=[{
+        "name": "add_component", "args": {}, "id": "model-must-not-run"
+    }])])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'cancel-pending-candidate.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "增加主牌组"},
+        )
+        cancelled = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "取消候选操作"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert cancelled.status_code == 200
+    assert cancelled.json()["response"]["type"] == "result"
+    assert "候选操作已取消" in cancelled.json()["answer"]
+    assert model.call_count == 1
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
 
 
 def test_subject_revocation_between_tool_calls_stops_the_next_operation(tmp_path):

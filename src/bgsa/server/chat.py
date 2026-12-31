@@ -419,7 +419,7 @@ class ChatTurn:
             )
             self.configuration = None
             self.quote = None
-            step.update({key: result[key] for key in ("step_id", "field_sources", "entry_id") if key in result})
+            step.update({key: result[key] for key in ("step_id", "field_sources") if key in result})
         elif not error and name == "preview_quote":
             self.quote = result
             self.stale = False
