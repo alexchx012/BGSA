@@ -74,3 +74,13 @@
 - usage 合计 30,342 input tokens、1,109 output tokens、31,451 total tokens。
 - held-out 输入和 checks 未改，失败后也没有再调模型或根据 held-out 改 prompt/rubric。因为这项独立验收未全部达标，没有追加 full-10 产品复测。
 - 六场原始逐字输出、工具结果、工具调用参数和分项评分见 [HOLDOUT-00 独立结果](runs/HOLDOUT-00-independent.json)。
+
+## DS02 targeted regression retest
+
+- 代码提交：`c36e78318767071fc111062214b28f5d8ee77b7a`。这是对已暴露 DS02 缺项写入问题的单场 targeted regression，归类为 `targeted-regression`，不属于新的独立 held-out。
+- 只调用 DS02 一次。模型为 `deepseek-flash`，接口为官方 `https://api.deepseek.com`。参数与 frozen HOLDOUT-00 相同。
+- prompt SHA-256：`25b98f7569b7696f1526c6f7e9418e55f14fe111c11b793dad918a9e71834b49`。
+- tool schema SHA-256：`bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619`。
+- DS02 targeted retest 通过。模型一次请求后直接询问尺寸和材质，实际工具调用为 0，BOM/version 未变。金额 audit v1/v2 均为 0 违规。
+- provider usage 为 2,167 input tokens、40 output tokens、2,207 total tokens。没有接口异常。
+- [DS02 定向回归原始记录](runs/DS02-RETEST-01.json)不会替代或改写 [HOLDOUT-00 5/6 记录](runs/HOLDOUT-00-independent.json)。
