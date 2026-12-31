@@ -1674,6 +1674,7 @@ def create_app(
         )
         turn = ChatTurn(
             project.version,
+            stale=bool(current_quote_id and not current_quote_is_valid),
             quote=(
                 quote_view(current_quote, True)
                 if current_quote_is_valid and current_quote is not None

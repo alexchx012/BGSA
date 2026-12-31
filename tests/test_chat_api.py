@@ -706,7 +706,50 @@ def test_committed_write_marks_persisted_quote_stale(tmp_path):
         )
 
     assert quote.status_code == 201
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
+    assert response.json()["response"]["quote_stale"] is True
+    assert "报价已过期" in response.json()["answer"]
+
+
+def test_chat_marks_previously_stale_quote_in_response(tmp_path):
+    model = ScriptedModel([final("result")])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'stale-quote-before-chat.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        component = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **write_headers()},
+            json={
+                "expected_version": 1, "category": "card", "name": "主牌组",
+                "quantity_per_set": 54,
+                "specifications": {"size": "standard", "material": "paper"},
+            },
+        ).json()
+        quote = client.post(
+            f"/projects/{project_id}/quotes",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 2},
+        )
+        updated = client.patch(
+            f"/projects/{project_id}/components/{component['entry_id']}",
+            headers={**headers, **write_headers()},
+            json={"expected_version": quote.json()["project_version"], "name": "角色牌组"},
+        )
+        assert updated.status_code == 200, updated.text
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": quote.json()["project_version"] + 1, "message": "已改名"},
+        )
+
+    assert quote.status_code == 201
+    assert updated.status_code == 200
+    assert response.status_code == 200, response.text
     assert response.json()["response"]["quote_stale"] is True
     assert "报价已过期" in response.json()["answer"]
 
