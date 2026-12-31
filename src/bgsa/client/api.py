@@ -15,8 +15,27 @@ class ApiError(RuntimeError):
 class BgsaApiClient:
     def __init__(self, base_url: str, transport: Any | None = None):
         self.access_token: str | None = None
+        self.api_compatible: bool | None = None
         self._transport = transport or httpx.Client(base_url=base_url.rstrip("/"), timeout=15)
         self._owns_transport = transport is None
+
+    def check_compatibility(self, client_api_version: int) -> dict[str, Any]:
+        try:
+            version = self._request("GET", "/version")
+        except ApiError as error:
+            self.api_compatible = False
+            if error.status_code == 404:
+                raise ApiError(426, "client_api_incompatible") from error
+            raise
+        supported = (
+            version.get("minimum_client_api_version", client_api_version + 1)
+            <= client_api_version
+            <= version.get("maximum_client_api_version", 0)
+        )
+        self.api_compatible = supported
+        if not supported:
+            raise ApiError(426, "client_api_incompatible", version)
+        return version
 
     def start_session(
         self, nickname: str | None = None, access_key: str | None = None
@@ -36,11 +55,21 @@ class BgsaApiClient:
     def list_projects(self) -> list[dict[str, Any]]:
         return self._request("GET", "/projects")
 
-    def create_project(self, name: str, content: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", "/projects", {"name": name, "content": content})
+    def create_project(
+        self,
+        name: str,
+        content: dict[str, Any],
+        operation_ids: tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST", "/projects", {"name": name, "content": content}, operation_ids
+        )
 
     def get_project(self, project_id: str) -> dict[str, Any]:
         return self._request("GET", f"/projects/{project_id}")
+
+    def get_operation(self, operation_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/operations/{operation_id}")
 
     def update_project(
         self,
@@ -191,6 +220,8 @@ class BgsaApiClient:
         payload: dict[str, Any] | None = None,
         operation_ids: tuple[str, str] | None = None,
     ) -> Any:
+        if method in {"POST", "PATCH", "PUT", "DELETE"} and self.api_compatible is False:
+            raise ApiError(426, "client_api_incompatible")
         headers = {}
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"
@@ -200,6 +231,10 @@ class BgsaApiClient:
             headers["Idempotency-Key"] = step_id
         try:
             response = self._transport.request(method, path, json=payload, headers=headers)
+        except httpx.TimeoutException as error:
+            raise ApiError(0, "request_timeout") from error
+        except httpx.ConnectError as error:
+            raise ApiError(0, "service_unavailable") from error
         except httpx.TransportError as error:
             raise ApiError(0, "network_unavailable") from error
         if response.is_error:
@@ -214,6 +249,8 @@ class BgsaApiClient:
             except (KeyError, TypeError, ValueError):
                 detail = {}
                 code = "request_failed"
+            if response.status_code >= 500:
+                code = "service_unavailable"
             raise ApiError(response.status_code, code, detail)
         if response.status_code == 204:
             return None

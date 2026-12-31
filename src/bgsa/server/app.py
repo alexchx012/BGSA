@@ -64,6 +64,7 @@ from bgsa.server.chat import run_chat_turn
 
 bearer_scheme = HTTPBearer(auto_error=False)
 password_hash = PasswordHash.recommended()
+API_CONTRACT_VERSION = 1
 
 
 class SessionStart(BaseModel):
@@ -376,6 +377,15 @@ def create_app(
             )
         return current
 
+    @app.get("/version")
+    def read_api_version():
+        return {
+            "api_version": API_CONTRACT_VERSION,
+            "minimum_client_api_version": API_CONTRACT_VERSION,
+            "maximum_client_api_version": API_CONTRACT_VERSION,
+            "server_version": app.version,
+        }
+
     @app.post("/auth/session", response_model=SessionStarted, status_code=status.HTTP_201_CREATED)
     def start_session(payload: SessionStart, session: Session = Depends(session_dependency)):
         if payload.access_key:
@@ -433,6 +443,35 @@ def create_app(
             project_limit=subject.project_limit,
             projects_created=subject.projects_created,
         )
+
+    @app.get("/operations/{operation_id}")
+    def read_operation_status(
+        operation_id: str,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        receipts = session.scalars(
+            select(OperationReceipt)
+            .where(
+                OperationReceipt.subject_id == subject.id,
+                OperationReceipt.operation_id == operation_id,
+            )
+            .order_by(OperationReceipt.created_at, OperationReceipt.step_id)
+        ).all()
+        return {
+            "operation_id": operation_id,
+            "status": "completed" if receipts else "not_found",
+            "steps": [
+                {
+                    "project_id": receipt.project_id,
+                    "step_id": receipt.step_id,
+                    "status_code": receipt.status_code,
+                    "response": receipt.response,
+                    "created_at": receipt.created_at.isoformat(),
+                }
+                for receipt in receipts
+            ],
+        }
 
     @app.post("/projects", response_model=ProjectView, status_code=status.HTTP_201_CREATED)
     def create_project(
