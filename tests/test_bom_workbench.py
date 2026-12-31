@@ -43,7 +43,8 @@ def test_customer_can_edit_reload_and_remove_server_authoritative_bom(tmp_path):
         window.add_component_button.click()
 
         assert window.bom_table.rowCount() == 1
-        assert window.bom_table.item(0, 5).text() == "600"
+        assert window.bom_table.item(0, 5).text() == "600 piece"
+        assert window.bom_table.item(0, 6).text() == "标准报价规则"
         entry_id = workspace.bom["items"][0]["entry_id"]
 
         window.name_input.setText("Clockwork Islands revised")
@@ -64,7 +65,7 @@ def test_customer_can_edit_reload_and_remove_server_authoritative_bom(tmp_path):
         window.production_set_count_input.setText("100")
         window.save_production_count_button.click()
         assert workspace.bom["production_set_count"] == 100
-        assert window.bom_table.item(0, 5).text() == "1200"
+        assert window.bom_table.item(0, 5).text() == "1200 piece"
 
         window.bom_table.selectRow(0)
         window.component_name_input.setText("Main character deck")

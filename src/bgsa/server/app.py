@@ -649,7 +649,7 @@ def create_app(
             "POST",
             f"/projects/{project_id}/components",
             payload.expected_version,
-            payload.model_dump(),
+            payload.model_dump(mode="json"),
         )
         replay = replay_operation_receipt(
             session,
@@ -664,7 +664,7 @@ def create_app(
         bom = project_bom(project)
         try:
             item = normalized_component(payload, bom["production_set_count"])
-        except ValidationError as error:
+        except (ValidationError, ValueError) as error:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"code": "invalid_component_specification"},
@@ -701,7 +701,7 @@ def create_app(
             "PATCH",
             f"/projects/{project_id}/components/{entry_id}",
             payload.expected_version,
-            payload.model_dump(exclude_unset=True),
+            payload.model_dump(mode="json", exclude_unset=True),
         )
         replay = replay_operation_receipt(
             session,
@@ -728,7 +728,7 @@ def create_app(
                     updated = normalized_component_patch(
                         item, changes, bom["production_set_count"]
                     )
-                except ValidationError as error:
+                except (ValidationError, ValueError) as error:
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                         detail={"code": "invalid_component_specification"},
@@ -1430,11 +1430,28 @@ def project_view(project: Project) -> ProjectView:
 
 
 def quote_view(quote: Quote, is_current: bool) -> dict[str, Any]:
+    production_set_count = quote.input_snapshot["production_set_count"]
+    excluded_items = [
+        {
+            "entry_id": item["entry_id"],
+            "category": item["category"],
+            "name": item["name"],
+            "quantity_per_set": item["quantity_per_set"],
+            "quantity_unit": item.get("quantity_unit", "piece"),
+            "total_quantity": item["quantity_per_set"] * production_set_count,
+            "reason": "客户明确排除于本次报价",
+        }
+        for item in quote.input_snapshot.get("items", [])
+        if item.get("excluded_from_quote", False)
+    ]
     return {
         "quote_id": quote.id,
         "project_version": quote.project_version,
         "rule_version": quote.rule_version,
         "currency": quote.currency,
+        "scope": "partial" if excluded_items else "complete",
+        "is_partial": bool(excluded_items),
+        "excluded_items": excluded_items,
         "total_fen": quote.total_fen,
         "per_set_fen": quote.per_set_fen,
         "input_snapshot": quote.input_snapshot,

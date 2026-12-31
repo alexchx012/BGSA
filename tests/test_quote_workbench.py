@@ -37,6 +37,88 @@ def test_customer_can_preview_confirm_and_view_quote_history():
     application.processEvents()
 
 
+def test_other_component_form_collects_unit_customer_price_and_explicit_exclusion():
+    application = QApplication.instance() or QApplication([])
+    workspace = ProjectWorkspace(MemoryQuoteApi(), MemoryCredentialStore())
+    workspace.current_project = workspace.api.project
+    workspace.bom = {
+        "production_set_count": 1,
+        "items": [
+            {
+                "entry_id": "other-1",
+                "category": "other",
+                "name": "Insert tray",
+                "quantity_per_set": 2,
+                "quantity_unit": "box",
+                "total_quantity": 2,
+                "specifications": {"description": "Molded plastic"},
+                "unpriced_attributes": {},
+                "customer_unit_price": {
+                    "amount": "0.08",
+                    "currency": "CNY",
+                    "unit": "box",
+                    "source": "customer",
+                },
+                "excluded_from_quote": False,
+            }
+        ],
+    }
+    workspace.quote_state = {
+        "current_quote": None,
+        "history": [
+            {
+                "quote_id": "partial-quote",
+                "created_at": "2026-12-31T00:00:00+00:00",
+                "rule_version": "simulated-v1",
+                "total_fen": 100,
+                "per_set_fen": 100,
+                "is_current": False,
+                "is_partial": True,
+                "line_items": [
+                    {
+                        "name": "Insert tray",
+                        "total_quantity": 2,
+                        "quantity_unit": "box",
+                        "line_total_fen": 0,
+                        "included_in_quote": False,
+                        "pricing_status": "excluded_by_customer",
+                        "reason": "客户明确排除于本次报价",
+                        "assumptions": [],
+                    }
+                ],
+            }
+        ],
+        "blocking_fields": [],
+    }
+    window = WorkbenchWindow(workspace)
+    assert window.bom_table.item(0, 6).text() == "客户提供 0.08 CNY/box"
+    assert window.quote_history_table.item(0, 4).text() == "历史部分报价"
+    assert "已排除" in window.quote_detail_table.item(0, 7).text()
+
+    window.component_category.setCurrentText("其他配件")
+    window.component_name_input.setText("Insert tray")
+    window.component_quantity_input.setText("2")
+    window.component_unit_input.setText("box")
+    window.customer_price_input.setText("0.08")
+    window.customer_price_currency.setCurrentText("CNY")
+    window.quote_unit_input.setText("box")
+    window.exclude_from_quote_input.setChecked(True)
+
+    payload = window._component_payload(2)
+
+    assert payload["category"] == "other"
+    assert payload["quantity_unit"] == "box"
+    assert payload["customer_unit_price"] == {
+        "amount": "0.08",
+        "currency": "CNY",
+        "unit": "box",
+    }
+    assert payload["excluded_from_quote"] is True
+
+    window.close()
+    application.processEvents()
+
+
 class MemoryCredentialStore:
     def load(self):
         return None

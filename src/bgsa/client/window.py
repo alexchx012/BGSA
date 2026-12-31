@@ -15,7 +15,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton, TextEdit
+from qfluentwidgets import (
+    CheckBox,
+    ComboBox,
+    LineEdit,
+    PrimaryPushButton,
+    PushButton,
+    TextEdit,
+)
 
 from bgsa.client.api import ApiError
 from bgsa.client.workbench import ProjectWorkspace
@@ -29,6 +36,7 @@ class WorkbenchWindow(QMainWindow):
         "游戏板": "game_board",
         "包装盒": "box",
         "规则书": "rulebook",
+        "其他配件": "other",
     }
 
     def __init__(self, workspace: ProjectWorkspace):
@@ -156,9 +164,9 @@ class WorkbenchWindow(QMainWindow):
         self.save_production_count_button.clicked.connect(self._save_production_count)
         layout.addWidget(self.save_production_count_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        self.bom_table = QTableWidget(0, 6)
+        self.bom_table = QTableWidget(0, 7)
         self.bom_table.setHorizontalHeaderLabels(
-            ["条目标识", "配件类别", "配件名称", "规格", "单套数量", "总数量"]
+            ["条目标识", "配件类别", "配件名称", "规格", "单套数量", "总数量", "计价状态"]
         )
         self.bom_table.setColumnHidden(0, True)
         self.bom_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -180,12 +188,30 @@ class WorkbenchWindow(QMainWindow):
         self.component_attributes_input = TextEdit()
         self.component_attributes_input.setPlaceholderText('{"custom_finish": "foil"}')
         self.component_attributes_input.setMaximumHeight(65)
+        self.component_unit_input = LineEdit()
+        self.component_unit_input.setText("piece")
+        self.component_unit_input.setPlaceholderText("piece、box 等")
+        self.customer_price_input = LineEdit()
+        self.customer_price_input.setPlaceholderText("客户明确提供时填写，例如 0.08")
+        self.customer_price_currency = ComboBox()
+        self.customer_price_currency.addItem("CNY")
+        self.quote_unit_input = LineEdit()
+        self.quote_unit_input.setPlaceholderText("单价适用单位，例如 piece")
+        self.quote_unit_input.setText("piece")
+        self.exclude_from_quote_input = CheckBox("客户明确同意从本次报价排除")
         component_form.addRow("配件类别", self.component_category)
         component_form.addRow("配件名称", self.component_name_input)
         component_form.addRow("单套数量", self.component_quantity_input)
         component_form.addRow("数量单位", self.component_unit)
         component_form.addRow("标准规格", self.component_specifications_input)
         component_form.addRow("未计价自定义属性", self.component_attributes_input)
+        component_form.addRow("其他配件单位", self.component_unit_input)
+        component_form.addRow("客户提供单价", self.customer_price_input)
+        component_form.addRow("单价币种", self.customer_price_currency)
+        component_form.addRow("单价单位", self.quote_unit_input)
+        component_form.addRow("报价排除确认", self.exclude_from_quote_input)
+        self._update_other_component_fields(self.component_category.currentText())
+        self.component_category.currentTextChanged.connect(self._update_other_component_fields)
         layout.addLayout(component_form)
 
         self.reload_bom_button = PushButton("从服务端重新加载")
@@ -383,6 +409,7 @@ class WorkbenchWindow(QMainWindow):
         self._show_quote_details(preview)
         self.quote_status_label.setText(
             f"模拟报价预览 · 规则 {preview['rule_version']} · 未保存 · "
+            f"{'部分报价' if preview.get('is_partial') else '完整报价'} · "
             f"整批 {_format_money(preview['total_fen'])} · "
             f"平均单套 {_format_money(preview['per_set_fen'])}"
         )
@@ -413,7 +440,8 @@ class WorkbenchWindow(QMainWindow):
             self.quote_status_label.setText("暂不能生成新报价。" + "；".join(descriptions))
         elif current_quote:
             self.quote_status_label.setText(
-                f"当前模拟报价 {_format_money(current_quote['total_fen'])} · "
+                f"当前{'部分' if current_quote.get('is_partial') else '完整'}模拟报价 "
+                f"{_format_money(current_quote['total_fen'])} · "
                 f"规则 {current_quote['rule_version']} · {current_quote['created_at']}"
             )
         elif history:
@@ -431,7 +459,15 @@ class WorkbenchWindow(QMainWindow):
                 quote["rule_version"],
                 _format_money(quote["total_fen"]),
                 _format_money(quote["per_set_fen"]),
-                "当前报价" if quote.get("is_current") else "历史报价",
+                (
+                    "当前部分报价"
+                    if quote.get("is_current") and quote.get("is_partial")
+                    else "历史部分报价"
+                    if quote.get("is_partial")
+                    else "当前报价"
+                    if quote.get("is_current")
+                    else "历史报价"
+                ),
             ]
             for column, value in enumerate(values):
                 self.quote_history_table.setItem(row, column, QTableWidgetItem(value))
@@ -457,24 +493,37 @@ class WorkbenchWindow(QMainWindow):
         for row, item in enumerate(lines):
             tier_basis = "、".join(
                 f"{tier['first_set']}–{tier['last_set']} 套 × {tier['factor']}"
-                for tier in item["quantity_tiers"]
+                for tier in item.get("quantity_tiers", [])
             )
-            if item["quantity_tiers"] and item["quantity_tiers"][-1]["last_set"] >= 2000:
+            quantity_tiers = item.get("quantity_tiers", [])
+            if quantity_tiers and quantity_tiers[-1]["last_set"] >= 2000:
                 tier_basis += "，后续套数按末档系数"
             assumptions = "；".join(
                 f"{assumption['field']}={assumption['value']}（{assumption['reason']}）"
-                for assumption in item["assumptions"]
+                for assumption in item.get("assumptions", [])
             ) or "无"
             values = [
                 item["name"],
-                str(item["total_quantity"]),
-                f"{_format_money(item['base_unit_price_fen'])} / "
-                f"{_format_money(item['average_unit_price_fen'])}",
-                item["specification_factor"],
+                f"{item['total_quantity']} {item.get('quantity_unit', 'piece')}",
+                (
+                    f"客户提供 {item['customer_unit_price']['amount']} "
+                    f"{item['customer_unit_price']['currency']} / "
+                    f"{item['customer_unit_price']['unit']}"
+                    if item.get("pricing_status") == "customer_provided"
+                    else "不计入报价"
+                    if not item.get("included_in_quote", True)
+                    else f"{_format_money(item['base_unit_price_fen'])} / "
+                    f"{_format_money(item['average_unit_price_fen'])}"
+                ),
+                item.get("pricing_status", "rule_priced"),
                 tier_basis,
-                _format_money(item["setup_fee_fen"]),
+                _format_money(item.get("setup_fee_fen", 0)),
                 _format_money(item["line_total_fen"]),
-                assumptions,
+                (
+                    f"已排除：{item.get('reason', '客户明确同意')}"
+                    if not item.get("included_in_quote", True)
+                    else assumptions
+                ),
             ]
             for column, value in enumerate(values):
                 self.quote_detail_table.setItem(row, column, QTableWidgetItem(value))
@@ -561,16 +610,39 @@ class WorkbenchWindow(QMainWindow):
         if not isinstance(specifications, dict) or not isinstance(attributes, dict):
             raise ValueError("规格和未计价属性须为 JSON 对象")
         label = self.component_category.currentText()
+        category = self.category_labels[label]
         component = {
             "name": self.component_name_input.text(),
             "quantity_per_set": quantity,
-            "quantity_unit": "dozen" if self.component_unit.currentText() == "打" else "piece",
+            "quantity_unit": (
+                self.component_unit_input.text().strip()
+                if category == "other"
+                else "dozen" if self.component_unit.currentText() == "打" else "piece"
+            ),
             "specifications": specifications,
             "unpriced_attributes": attributes,
+            "excluded_from_quote": self.exclude_from_quote_input.isChecked(),
         }
+        if self.customer_price_input.text().strip():
+            component["customer_unit_price"] = {
+                "amount": self.customer_price_input.text().strip(),
+                "currency": self.customer_price_currency.currentText(),
+                "unit": self.quote_unit_input.text().strip(),
+            }
         if include_category:
-            component["category"] = self.category_labels[label]
+            component["category"] = category
         return component
+
+    def _update_other_component_fields(self, category_label: str) -> None:
+        is_other = category_label == "其他配件"
+        self.component_unit_input.setVisible(is_other)
+        self.customer_price_input.setVisible(True)
+        self.customer_price_currency.setVisible(True)
+        self.quote_unit_input.setVisible(True)
+        self.exclude_from_quote_input.setVisible(is_other)
+        self.component_unit.setVisible(not is_other)
+        if not is_other:
+            self.exclude_from_quote_input.setChecked(False)
 
     def _show_bom(self, bom: dict) -> None:
         self.production_set_count_input.setText(str(bom["production_set_count"]))
@@ -578,9 +650,22 @@ class WorkbenchWindow(QMainWindow):
         self.bom_table.setRowCount(len(bom["items"]))
         for row, item in enumerate(bom["items"]):
             label = next(
-                name for name, category in self.category_labels.items()
+                name
+                for name, category in self.category_labels.items()
                 if category == item["category"]
             )
+            customer_price = item.get("customer_unit_price")
+            if item.get("excluded_from_quote"):
+                pricing_status = "客户排除"
+            elif customer_price:
+                pricing_status = (
+                    f"客户提供 {customer_price['amount']} "
+                    f"{customer_price['currency']}/{customer_price['unit']}"
+                )
+            elif item["category"] == "other":
+                pricing_status = "待客户提供单价"
+            else:
+                pricing_status = "标准报价规则"
             values = [
                 item["entry_id"],
                 label,
@@ -589,8 +674,9 @@ class WorkbenchWindow(QMainWindow):
                     {"fixed": item["specifications"], "unpriced": item["unpriced_attributes"]},
                     ensure_ascii=False,
                 ),
-                str(item["quantity_per_set"]),
-                str(item["total_quantity"]),
+                f"{item['quantity_per_set']} {item.get('quantity_unit', 'piece')}",
+                f"{item['total_quantity']} {item.get('quantity_unit', 'piece')}",
+                pricing_status,
             ]
             for column, value in enumerate(values):
                 self.bom_table.setItem(row, column, QTableWidgetItem(value))
@@ -624,6 +710,16 @@ class WorkbenchWindow(QMainWindow):
         self.component_name_input.setText(item["name"])
         self.component_quantity_input.setText(str(item["quantity_per_set"]))
         self.component_unit.setCurrentText("个")
+        self.component_unit_input.setText(item.get("quantity_unit", "piece"))
+        customer_price = item.get("customer_unit_price")
+        self.customer_price_input.setText(customer_price["amount"] if customer_price else "")
+        self.customer_price_currency.setCurrentText(
+            customer_price["currency"] if customer_price else "CNY"
+        )
+        self.quote_unit_input.setText(
+            customer_price["unit"] if customer_price else item.get("quantity_unit", "piece")
+        )
+        self.exclude_from_quote_input.setChecked(item.get("excluded_from_quote", False))
         self.component_specifications_input.setPlainText(
             json.dumps(item["specifications"], ensure_ascii=False, indent=2)
         )
