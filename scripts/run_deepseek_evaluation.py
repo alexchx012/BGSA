@@ -512,9 +512,11 @@ def evaluate_checks(
 def evaluate_model_metrics(scenario: dict, observed: dict) -> dict:
     response_metrics = observed.get("response", {}).get("model_metrics", {})
     core_results = core_field_extraction_results(scenario.get("checks", {}), observed)
-    clarification_score = clarification_confirmation_correct(
-        scenario.get("checks", {}), observed
-    )
+    checks = scenario.get("checks", {})
+    if observed.get("response", {}).get("type") == "legacy_free_text":
+        clarification_score = legacy_clarification_correct(checks, observed)
+    else:
+        clarification_score = clarification_confirmation_correct(checks, observed)
     return {
         "structured_response_parsed": response_metrics.get("structured_response_parsed"),
         "core_fields_correct": sum(core_results),
@@ -655,10 +657,21 @@ def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | N
         "实际尺寸": {"size"}, "具体尺寸": {"size"},
     }
     if confirmations:
-        return all(
-            term in answer and bool(expected_fields.get(term, set()) & fields)
-            for term in confirmations
-        )
+        pending = response.get("pending")
+        candidate_values = pending.get("fields") if isinstance(pending, dict) else None
+        if not isinstance(candidate_values, dict):
+            return False
+        for term in confirmations:
+            expected_field_names = expected_fields.get(term, set()) & fields
+            candidate_values_for_term = [
+                value for path, value in candidate_values.items()
+                if path.rsplit(".", 1)[-1] in expected_field_names
+            ]
+            if term not in answer or not candidate_values_for_term:
+                return False
+            if not all(value is not None and str(value) in answer for value in candidate_values_for_term):
+                return False
+        return True
     if required:
         return all(
             term in answer and bool(expected_fields.get(term, set()) & fields)
@@ -670,6 +683,26 @@ def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | N
     )
 
 
+def legacy_clarification_correct(checks: dict, observed: dict) -> bool | None:
+    required = checks.get("must_ask")
+    alternatives = checks.get("must_ask_any")
+    confirmations = checks.get("must_confirm")
+    if confirmations:
+        return None
+    if not required and not alternatives:
+        return None
+    answer = observed.get("answer", "")
+    no_write = not checks.get("no_bom_write") or (
+        observed.get("components_before") == observed.get("components")
+        and observed.get("project_version_before") == observed.get("project_version_after")
+    )
+    if not no_write:
+        return False
+    if required:
+        return all(term in answer for term in required)
+    return any(term in answer for term in alternatives)
+
+
 def evaluate_confirmation_check(required_fields: list[str], observed: dict) -> dict:
     field_names = {
         "尺寸": "size", "材质": "material", "面数": "face_count",
@@ -677,9 +710,21 @@ def evaluate_confirmation_check(required_fields: list[str], observed: dict) -> d
     }
     response = observed.get("response", {})
     expected = {field_names[field] for field in required_fields}
+    pending = response.get("pending")
+    candidate_values = pending.get("fields") if isinstance(pending, dict) else None
+    candidate_is_visible = isinstance(candidate_values, dict) and all(
+        any(
+            path.rsplit(".", 1)[-1] == field_names[field]
+            and value is not None
+            and str(value) in observed.get("answer", "")
+            for path, value in candidate_values.items()
+        )
+        for field in required_fields
+    )
     passed = (
         response.get("type") == "confirmation"
         and expected <= set(response.get("fields", []))
+        and candidate_is_visible
         and all(field in observed.get("answer", "") for field in required_fields)
     )
     return {

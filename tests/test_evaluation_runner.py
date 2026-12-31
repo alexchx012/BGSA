@@ -87,12 +87,38 @@ def test_confirmation_metric_requires_a_confirmation_type_and_expected_field():
     checks = {"must_confirm": ["尺寸"]}
     observed = {
         "answer": "根据现有信息推断的候选值为尺寸=standard，请确认尺寸。",
-        "response": {"type": "confirmation", "fields": ["size"]},
+        "response": {
+            "type": "confirmation", "fields": ["size"],
+            "pending": {"fields": {"specifications.size": "standard"}},
+        },
     }
 
     assert evaluation.clarification_confirmation_correct(checks, observed) is True
-    observed["response"] = {"type": "clarification", "fields": ["size"]}
+    observed["response"] = {
+        "type": "confirmation", "fields": ["size"],
+        "pending": {"fields": {"specifications.size": "large"}},
+    }
     assert evaluation.clarification_confirmation_correct(checks, observed) is False
+
+
+def test_legacy_free_text_clarification_baseline_uses_answer_and_write_state():
+    metrics = evaluation.evaluate_model_metrics(
+        {"checks": {"no_bom_write": True, "must_ask": ["尺寸", "材质"]}},
+        {
+            "answer": "请说明尺寸和材质。",
+            "components_before": [],
+            "components": [],
+            "project_version_before": 1,
+            "project_version_after": 1,
+            "response": {
+                "type": "legacy_free_text",
+                "model_metrics": {"structured_response_parsed": False},
+            },
+        },
+    )
+
+    assert metrics["structured_response_parsed"] is False
+    assert metrics["clarification_correct"] is True
 
 
 def test_evaluation_resume_keeps_completed_scenarios_and_skips_them(tmp_path):
