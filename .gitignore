@@ -33,3 +33,8 @@
 .env
 .env.*
 !.env.example
+docs/agents
+AGENTS.md
+
+# Python bytecode
+*.pyc
