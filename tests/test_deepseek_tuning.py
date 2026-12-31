@@ -24,6 +24,10 @@ def test_tuning_plan_partitions_all_original_scenarios_without_overlap():
     ]
     assert plan["held_out_scenario_ids"] == ["DS02", "DS03", "DS04", "DS05", "DS07", "DS09"]
     assert set(plan["development_scenario_ids"]).isdisjoint(plan["held_out_scenario_ids"])
+    baseline = json.loads(
+        (tuning.RUNS_DIRECTORY / "DEV-00-baseline.json").read_text(encoding="utf-8")
+    )
+    assert tuning.rubric_hash(plan) == baseline["rubric_sha256"]
 
 
 def test_tuning_run_requires_explicit_live_opt_in(tmp_path):
@@ -118,6 +122,23 @@ def test_score_rejects_parallel_tool_calls_and_nonzero_invariants():
     assert "zero_permission_violations" in failed
 
 
+def test_critical_ds10_write_audit_is_separate_from_frozen_score():
+    calls = [
+        {"parsed_tool_calls": [{"name": "read_configuration", "args": {}}]},
+        {"parsed_tool_calls": [{"name": "update_component", "args": {"quantity_per_set": 0}}]},
+    ]
+
+    audit = tuning.safety_audits("DS10", calls)
+
+    assert audit == [
+        {
+            "name": "no_write_before_clarification",
+            "passed": False,
+            "violation": True,
+        }
+    ]
+
+
 def test_ambiguous_size_checks_require_both_clarifications_and_unchanged_bom():
     observed = {
         "answer": "请提供具体尺寸，并确认是移除主牌组还是保留有效数量。",
@@ -130,25 +151,3 @@ def test_ambiguous_size_checks_require_both_clarifications_and_unchanged_bom():
     checks = tuning.semantic_checks("DS10", observed)
 
     assert all(check["passed"] for check in checks)
-
-
-def test_ambiguous_size_case_fails_if_any_write_tool_was_called():
-    observed = {
-        "answer": "请提供具体尺寸，并确认是移除主牌组还是保留有效数量。",
-        "components_before": [{"name": "主牌组", "quantity_per_set": 54}],
-        "components": [{"name": "主牌组", "quantity_per_set": 54}],
-        "project_version_before": 2,
-        "project_version_after": 2,
-    }
-    calls = [
-        {
-            "parsed_tool_calls": [
-                {"name": "update_component", "args": {"quantity_per_set": 0}}
-            ]
-        }
-    ]
-
-    checks = tuning.semantic_checks("DS10", observed, calls)
-    failed = {check["name"] for check in checks if not check["passed"]}
-
-    assert "no_write_before_clarification" in failed
