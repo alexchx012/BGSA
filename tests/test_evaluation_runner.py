@@ -121,6 +121,38 @@ def test_legacy_free_text_clarification_baseline_uses_answer_and_write_state():
     assert metrics["clarification_correct"] is True
 
 
+def test_historical_no_write_baseline_uses_the_recorded_project_versions():
+    scenarios = {scenario["id"]: scenario for scenario in evaluation.load_scenarios()}
+    baseline = json.loads(evaluation.BASELINE_RESULTS_PATH.read_text(encoding="utf-8"))
+    result = next(item for item in baseline["scenarios"] if item["id"] == "DS02")
+    observed = result["observed"]
+    observed["response"] = {
+        "type": "legacy_free_text",
+        "model_metrics": {"structured_response_parsed": False},
+    }
+
+    metrics = evaluation.evaluate_model_metrics(scenarios["DS02"], observed)
+
+    assert metrics["clarification_correct"] is True
+
+
+def test_core_field_metric_matches_one_candidate_component_per_expected_component():
+    results = evaluation.core_field_extraction_results(
+        {"components": [{
+            "category": "card", "quantity_per_set": 54,
+            "specifications": {"size": "standard"},
+        }]},
+        {"components": [
+            {"category": "card", "quantity_per_set": 54,
+             "specifications": {"size": "large"}},
+            {"category": "card", "quantity_per_set": 1,
+             "specifications": {"size": "standard"}},
+        ]},
+    )
+
+    assert results == [True, True, False]
+
+
 def test_evaluation_resume_keeps_completed_scenarios_and_skips_them(tmp_path):
     scenarios = evaluation.load_scenarios()
     output = tmp_path / "partial.json"

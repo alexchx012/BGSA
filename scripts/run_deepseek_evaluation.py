@@ -7,6 +7,7 @@ import tempfile
 from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -608,10 +609,26 @@ def core_field_extraction_results(checks: dict, observed: dict) -> list[bool]:
             if item.get("category") == expected.get("category")
             and ("name" not in expected or item.get("name") == expected["name"])
         ]
+        expected_values = []
         for field, value in expected.items():
-            if field == "name":
-                continue
-            results.append(any(candidate.get(field) == value for candidate in candidates))
+            if field == "specifications" and isinstance(value, dict):
+                expected_values.extend(
+                    (f"specifications.{key}", item) for key, item in value.items()
+                )
+            else:
+                expected_values.append((field, value))
+        candidate = max(
+            candidates,
+            key=lambda item: sum(
+                field_value_matches(item, field, value)
+                for field, value in expected_values
+            ),
+            default=None,
+        )
+        results.extend(
+            candidate is not None and field_value_matches(candidate, field, value)
+            for field, value in expected_values
+        )
     for check_name in ("component_fields", "component_unchanged"):
         expected = checks.get(check_name)
         if not isinstance(expected, dict):
@@ -629,6 +646,14 @@ def core_field_extraction_results(checks: dict, observed: dict) -> list[bool]:
         name = checks["original_component_name_preserved"]
         results.append(any(item.get("name") == name for item in items))
     return results
+
+
+def field_value_matches(item: dict, field: str, expected: Any) -> bool:
+    if field.startswith("specifications."):
+        actual = item.get("specifications", {}).get(field.removeprefix("specifications."))
+    else:
+        actual = item.get(field)
+    return actual in expected if isinstance(expected, list) else actual == expected
 
 
 def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | None:
@@ -693,8 +718,11 @@ def legacy_clarification_correct(checks: dict, observed: dict) -> bool | None:
         return None
     answer = observed.get("answer", "")
     no_write = not checks.get("no_bom_write") or (
-        observed.get("components_before") == observed.get("components")
-        and observed.get("project_version_before") == observed.get("project_version_after")
+        observed.get("project_version_before") == observed.get("project_version_after")
+        and (
+            "components_before" not in observed
+            or observed.get("components_before") == observed.get("components")
+        )
     )
     if not no_write:
         return False
