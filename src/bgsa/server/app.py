@@ -342,6 +342,7 @@ def validate_chat_field_sources(
 ) -> dict[str, Any]:
     expected = set()
     assumed = []
+    target = None
     if tool == "add_component":
         expected.update({"category", "name", "quantity_per_set"})
         category = arguments.get("category", "")
@@ -353,7 +354,8 @@ def validate_chat_field_sources(
         item = next((item for item in bom["items"] if item["entry_id"] == entry_id), None)
         category = item.get("category", "") if item else ""
         if item is None:
-            return {"error": None, "pending": [], "assumed": []}
+            return {"error": None, "pending": [], "pending_paths": [], "assumed": [], "target": None}
+        target = {"category": category, "name": item.get("name")}
     for key in ("quantity_unit", "name", "quantity_per_set"):
         if key in arguments:
             expected.add(key)
@@ -362,12 +364,12 @@ def validate_chat_field_sources(
         if isinstance(values, dict):
             expected.update(f"{group}.{key}" for key in values)
     if not isinstance(sources, dict) or set(sources) != expected:
-        return {"error": "invalid_provenance", "pending": [], "assumed": []}
+        return {"error": "invalid_provenance", "pending": [], "pending_paths": [], "assumed": [], "target": target}
     if any(
         not isinstance(value, str) or value not in {"explicit", "inferred", "assumed"}
         for value in sources.values()
     ):
-        return {"error": "invalid_provenance", "pending": [], "assumed": []}
+        return {"error": "invalid_provenance", "pending": [], "pending_paths": [], "assumed": [], "target": target}
     blocking = set(BLOCKING_FIELDS.get(category, {}))
     blocking_paths = {f"specifications.{field}" for field in blocking}
     blocking_paths.update({"category", "name", "quantity_per_set", "quantity_unit", "entry_id"})
@@ -378,14 +380,14 @@ def validate_chat_field_sources(
     }
     assumed = [path for path in expected if sources[path] == "assumed"]
     if any(path not in allowed_assumptions for path in assumed):
-        return {"error": "invalid_provenance", "pending": [], "assumed": []}
+        return {"error": "invalid_provenance", "pending": [], "pending_paths": [], "assumed": [], "target": target}
     if pending:
         fields = list(dict.fromkeys(
             "target_component" if path == "entry_id" else path.rsplit(".", 1)[-1]
             for path in pending
         ))
-        return {"error": None, "pending": fields, "pending_paths": pending, "assumed": assumed}
-    return {"error": None, "pending": [], "pending_paths": [], "assumed": assumed}
+        return {"error": None, "pending": fields, "pending_paths": pending, "assumed": assumed, "target": target}
+    return {"error": None, "pending": [], "pending_paths": [], "assumed": assumed, "target": target}
 
 
 def customer_session_is_current(session: Session, customer: CustomerPrincipal) -> bool:
@@ -1744,6 +1746,7 @@ def create_app(
                         "fields": candidate_fields,
                         "arguments": deepcopy(arguments),
                         "inferred_fields": validation["pending_paths"],
+                        "target": validation["target"],
                     },
                     "type": "confirmation",
                     "fields": validation["pending"],
@@ -1943,6 +1946,19 @@ def create_app(
             and existing_candidate is not None
         ):
             session.delete(existing_candidate)
+        if isinstance(pending_response, dict):
+            public_fields = {
+                path: value
+                for path, value in pending_response.get("fields", {}).items()
+                if path != "entry_id"
+            }
+            target = pending_response.get("target")
+            if target is not None:
+                public_fields["target_component"] = target
+            response_body["response"]["pending"] = {
+                "tool": pending_response.get("tool"),
+                "fields": public_fields,
+            }
 
         assistant_record = ConversationMessage(
             id=str(uuid4()),

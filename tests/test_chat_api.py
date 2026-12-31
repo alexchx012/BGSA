@@ -382,6 +382,10 @@ def test_inferred_component_target_requires_confirmation_without_crashing(tmp_pa
     assert response.status_code == 200
     assert response.json()["response"]["fields"] == ["target_component"]
     assert "目标配件条目" in response.json()["answer"]
+    assert "主牌组" in response.json()["answer"]
+    assert component["entry_id"] not in response.json()["answer"]
+    assert component["entry_id"] not in response.text
+    assert "target_component" in response.json()["response"]["pending"]["fields"]
     assert bom["items"][0]["name"] == "主牌组"
 
 

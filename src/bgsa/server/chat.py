@@ -354,10 +354,15 @@ class ChatTurn:
         labels = "、".join(FIELD_LABELS[key] for key in fields)
         message = f"{verb}{labels}。"
         if isinstance(pending, dict) and isinstance(pending.get("fields"), dict):
-            summary = "、".join(
-                f"{FIELD_LABELS.get(path.rsplit('.', 1)[-1], '字段')}={value}"
-                for path, value in pending["fields"].items()
-            )
+            summaries = []
+            for path, value in pending["fields"].items():
+                field = path.rsplit(".", 1)[-1]
+                if field == "entry_id":
+                    target = pending.get("target") or {}
+                    value = target.get("name") or pending.get("arguments", {}).get("name") or "当前候选条目"
+                label = FIELD_LABELS.get("target_component" if field == "entry_id" else field, "字段")
+                summaries.append(f"{label}={value}")
+            summary = "、".join(summaries)
             message = f"根据现有信息推断的候选值为{summary}，{message}"
         return self.response(kind, message, fields=fields, pending=pending)
 
