@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Res
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
+from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pwdlib import PasswordHash
 from pwdlib.exceptions import PwdlibError
@@ -26,6 +27,7 @@ from bgsa.server.database import (
     AdminAccount,
     AdminSession,
     ConfigurationChange,
+    ConversationMessage,
     CustomerSession,
     OperationReceipt,
     Project,
@@ -51,6 +53,7 @@ from bgsa.server.quotes import (
     quote_blockers,
     quote_input_snapshot,
 )
+from bgsa.server.chat import run_chat_turn
 
 
 bearer_scheme = HTTPBearer(auto_error=False)
@@ -96,6 +99,13 @@ class QuoteRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     expected_version: int = Field(ge=1)
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_version: int = Field(ge=1)
+    message: str = Field(min_length=1, max_length=8_000)
 
 
 class ProjectSummary(BaseModel):
@@ -186,6 +196,21 @@ def credential_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def create_deepseek_model() -> ChatOpenAI:
+    api_key = os.getenv("DEEPSEEK_API_KEY")
+    if not api_key:
+        raise RuntimeError("DeepSeek credentials are unavailable")
+    return ChatOpenAI(
+        model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
+        api_key=api_key,
+        base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
+        temperature=0,
+        timeout=60,
+        max_retries=1,
+        extra_body={"thinking": {"type": "disabled"}},
+    )
+
+
 def subject_status(session: Session, subject_id: str) -> str:
     record = session.get(SubjectAccess, subject_id)
     return record.status if record is not None else "active"
@@ -198,6 +223,7 @@ def create_app(
     session_factory: sessionmaker[Session] | None = None,
     admin_username: str | None = None,
     admin_initial_password: str | None = None,
+    chat_model_factory: Callable[[], Any] | None = None,
 ) -> FastAPI:
     configured_trial_mode = trial_mode
     if configured_trial_mode is None:
@@ -250,6 +276,7 @@ def create_app(
     )
     app.state.trial_mode = configured_trial_mode
     app.state.project_limit = max(0, project_limit)
+    app.state.chat_model_factory = chat_model_factory or create_deepseek_model
 
     def session_dependency(request: Request):
         yield from get_session(request.app.state.session_factory)
@@ -961,6 +988,268 @@ def create_app(
         )
         return JSONResponse(content=response, status_code=response_status)
 
+    @app.get("/projects/{project_id}/chat")
+    def read_chat(
+        project_id: str,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        owned_project(session, subject.id, project_id)
+        messages = session.scalars(
+            select(ConversationMessage)
+            .where(ConversationMessage.project_id == project_id)
+            .order_by(ConversationMessage.created_at, ConversationMessage.id)
+        )
+        return [conversation_message_view(message) for message in messages]
+
+    @app.post("/projects/{project_id}/chat")
+    def send_chat_message(
+        project_id: str,
+        payload: ChatRequest,
+        request: Request,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        path = f"/projects/{project_id}/chat"
+        request_hash = request_fingerprint(
+            "POST", path, payload.expected_version, payload.model_dump()
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
+        if payload.expected_version != project.version:
+            proposed_snapshot = {
+                "name": project.name,
+                "content": project.content if isinstance(project.content, dict) else {},
+            }
+            raise build_version_conflict(
+                session, project, payload.expected_version, proposed_snapshot
+            )
+
+        user_record = session.scalar(
+            select(ConversationMessage).where(
+                ConversationMessage.project_id == project_id,
+                ConversationMessage.operation_id == operation_id,
+                ConversationMessage.step_id == step_id,
+                ConversationMessage.role == "user",
+            )
+        )
+        if user_record is not None and user_record.content != payload.message:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={"code": "idempotency_conflict"},
+            )
+        if user_record is None:
+            user_record = ConversationMessage(
+                id=str(uuid4()),
+                project_id=project_id,
+                operation_id=operation_id,
+                step_id=step_id,
+                role="user",
+                content=payload.message,
+                created_at=utc_now(),
+            )
+            session.add(user_record)
+            session.commit()
+
+        history_records = session.scalars(
+            select(ConversationMessage)
+            .where(
+                ConversationMessage.project_id == project_id,
+                ConversationMessage.id != user_record.id,
+            )
+            .order_by(ConversationMessage.created_at, ConversationMessage.id)
+        )
+        history = [
+            {"role": record.role, "content": record.content}
+            for record in history_records
+        ]
+        tool_write_count = 0
+
+        def execute_tool(name: str, arguments: dict[str, Any], tool_index: int):
+            nonlocal tool_write_count
+            if name == "read_configuration":
+                return {
+                    "project_version": project.version,
+                    "bom": project_bom(project),
+                    "quote_blockers": quote_blockers(project_bom(project)),
+                }, False
+            if name == "preview_quote":
+                bom = project_bom(project)
+                blockers = quote_blockers(bom)
+                if blockers:
+                    return {"blocking_fields": blockers, "amount": None}, False
+                return calculate_quote(bom), False
+
+            expected_version = payload.expected_version + tool_write_count
+            tool_step_id = _chat_tool_step_id(step_id, tool_index)
+            if name == "add_component":
+                component_payload = ComponentInput.model_validate(
+                    {"expected_version": expected_version, **arguments}
+                )
+                request_body = component_payload.model_dump()
+                method = "POST"
+                tool_path = f"/projects/{project_id}/components"
+            elif name == "update_component":
+                entry_id = arguments.get("entry_id", "")
+                changes = {
+                    key: value for key, value in arguments.items() if key != "entry_id"
+                }
+                component_payload = ComponentPatch.model_validate(
+                    {"expected_version": expected_version, **changes}
+                )
+                if not changes or any(value is None for value in changes.values()):
+                    return {"error": "component_update_required"}, False
+                request_body = component_payload.model_dump(exclude_unset=True)
+                method = "PATCH"
+                tool_path = f"/projects/{project_id}/components/{entry_id}"
+            elif name == "remove_component":
+                entry_id = arguments.get("entry_id", "")
+                if not entry_id:
+                    return {"error": "component_target_required"}, False
+                request_body = {}
+                method = "DELETE"
+                tool_path = f"/projects/{project_id}/components/{entry_id}"
+            else:
+                return {"error": "tool_not_available"}, False
+
+            tool_request_hash = request_fingerprint(
+                method, tool_path, expected_version, request_body
+            )
+            tool_replay = replay_operation_receipt(
+                session,
+                subject_id=subject.id,
+                project_id=project_id,
+                operation_id=operation_id,
+                step_id=tool_step_id,
+                request_hash=tool_request_hash,
+            )
+            if tool_replay is not None:
+                tool_write_count += 1
+                if isinstance(tool_replay, JSONResponse):
+                    return json.loads(tool_replay.body), True
+                return {"status": "already_committed"}, True
+
+            try:
+                bom = project_bom(project)
+                if name == "add_component":
+                    item = normalized_component(
+                        component_payload, bom["production_set_count"]
+                    )
+                    item["entry_id"] = str(uuid4())
+                    bom["items"].append(item)
+                elif name == "update_component":
+                    item_index = next(
+                        (
+                            index
+                            for index, item in enumerate(bom["items"])
+                            if item["entry_id"] == entry_id
+                        ),
+                        None,
+                    )
+                    if item_index is None:
+                        return {"error": "component_not_found"}, False
+                    current_item = bom["items"][item_index]
+                    patch_values = component_payload.model_dump(
+                        exclude_unset=True, exclude={"expected_version"}
+                    )
+                    updated = normalized_component_patch(
+                        current_item, patch_values, bom["production_set_count"]
+                    )
+                    updated["entry_id"] = current_item["entry_id"]
+                    bom["items"][item_index] = updated
+                    item = updated
+                else:
+                    remaining = [
+                        item for item in bom["items"] if item["entry_id"] != entry_id
+                    ]
+                    if len(remaining) == len(bom["items"]):
+                        return {"error": "component_not_found"}, False
+                    bom["items"] = remaining
+
+                new_content = content_with_bom(project.content, bom)
+                response_body = {"removed": entry_id} if name == "remove_component" else item
+                saved, _ = commit_project_change(
+                    session,
+                    project=project,
+                    expected_version=expected_version,
+                    operation_id=operation_id,
+                    step_id=tool_step_id,
+                    request_hash=tool_request_hash,
+                    new_name=project.name,
+                    new_content=new_content,
+                    response_factory=lambda version: {
+                        **response_body,
+                        "project_version": version,
+                    },
+                )
+                tool_write_count += 1
+                return saved, True
+            except ValidationError:
+                return {"error": "invalid_component_specification"}, False
+            except HTTPException as error:
+                return {"error": error.detail}, False
+
+        try:
+            model = request.app.state.chat_model_factory()
+            result = run_chat_turn(model, history, payload.message, execute_tool)
+            answer = result.answer
+            tool_steps = result.tool_steps
+            status_code = (
+                status.HTTP_503_SERVICE_UNAVAILABLE
+                if result.failed
+                else status.HTTP_200_OK
+            )
+        except Exception:
+            answer = "AI 服务暂时不可用。本条消息已保存，已提交的配件修改不会回滚。"
+            tool_steps = []
+            failed = True
+            status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        else:
+            failed = result.failed
+
+        assistant_record = ConversationMessage(
+            id=str(uuid4()),
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            role="assistant",
+            content=answer,
+            created_at=utc_now(),
+        )
+        response_body = {
+            "answer": answer,
+            "tool_steps": tool_steps,
+            "project_version": project.version,
+            "failed": failed,
+        }
+        session.add(assistant_record)
+        session.add(
+            OperationReceipt(
+                id=str(uuid4()),
+                subject_id=subject.id,
+                project_id=project_id,
+                operation_id=operation_id,
+                step_id=step_id,
+                request_hash=request_hash,
+                status_code=status_code,
+                response=response_body,
+                created_at=assistant_record.created_at,
+            )
+        )
+        session.commit()
+        return JSONResponse(content=response_body, status_code=status_code)
+
     @app.get("/projects/{project_id}/changes")
     def list_project_changes(
         project_id: str,
@@ -1442,6 +1731,20 @@ def quote_view(quote: Quote, is_current: bool) -> dict[str, Any]:
         "created_at": quote.created_at.isoformat(),
         "is_current": is_current,
     }
+
+
+def conversation_message_view(message: ConversationMessage) -> dict[str, str]:
+    return {
+        "message_id": message.id,
+        "role": message.role,
+        "content": message.content,
+        "created_at": message.created_at.isoformat(),
+    }
+
+
+def _chat_tool_step_id(step_id: str, tool_index: int) -> str:
+    digest = hashlib.sha256(f"{step_id}:{tool_index}".encode("utf-8")).hexdigest()
+    return f"chat-{digest[:56]}"
 
 
 def project_bom(project: Project) -> dict:

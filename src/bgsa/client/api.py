@@ -62,6 +62,28 @@ class BgsaApiClient:
     def get_quotes(self, project_id: str) -> dict[str, Any]:
         return self._request("GET", f"/projects/{project_id}/quotes")
 
+    def get_chat(self, project_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"/projects/{project_id}/chat")
+
+    def send_chat_message(
+        self,
+        project_id: str,
+        message: str,
+        expected_version: int,
+        operation_ids: tuple[str, str],
+    ) -> dict[str, Any]:
+        try:
+            return self._request(
+                "POST",
+                f"/projects/{project_id}/chat",
+                {"message": message, "expected_version": expected_version},
+                operation_ids,
+            )
+        except ApiError as error:
+            if error.detail.get("failed") and "answer" in error.detail:
+                return error.detail
+            raise
+
     def preview_quote(self, project_id: str, expected_version: int) -> dict[str, Any]:
         return self._request(
             "POST",
@@ -182,8 +204,13 @@ class BgsaApiClient:
             raise ApiError(0, "network_unavailable") from error
         if response.is_error:
             try:
-                detail = response.json()["detail"]
-                code = detail["code"]
+                body = response.json()
+                detail = body.get("detail", body) if isinstance(body, dict) else {}
+                code = (
+                    detail.get("code", "request_failed")
+                    if isinstance(detail, dict)
+                    else "request_failed"
+                )
             except (KeyError, TypeError, ValueError):
                 detail = {}
                 code = "request_failed"
