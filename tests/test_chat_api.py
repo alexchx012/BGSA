@@ -229,6 +229,53 @@ def test_inferred_blocking_specification_requires_confirmation(tmp_path):
     assert bom["items"] == []
 
 
+def test_inferred_component_target_requires_confirmation_without_crashing(tmp_path):
+    model = ScriptedModel([AIMessage(content="", tool_calls=[{
+        "name": "update_component",
+        "args": {
+            "entry_id": "placeholder", "name": "角色牌组",
+            "field_sources": {"entry_id": "inferred", "name": "explicit"},
+        },
+        "id": "inferred-component-target",
+    }])])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'inferred-component-target.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        component = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **write_headers()},
+            json={
+                "expected_version": 1, "category": "card", "name": "主牌组",
+                "quantity_per_set": 54,
+                "specifications": {"size": "standard", "material": "paper"},
+            },
+        ).json()
+        model.responses = iter([AIMessage(content="", tool_calls=[{
+            "name": "update_component",
+            "args": {
+                "entry_id": component["entry_id"], "name": "角色牌组",
+                "field_sources": {"entry_id": "inferred", "name": "explicit"},
+            },
+            "id": "inferred-component-target",
+        }])])
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 2, "message": "改名主牌组"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200
+    assert response.json()["response"]["fields"] == ["target_component"]
+    assert "目标配件条目" in response.json()["answer"]
+    assert bom["items"][0]["name"] == "主牌组"
+
+
 def test_cross_project_component_id_is_rejected(tmp_path):
     model = ScriptedModel(
         [

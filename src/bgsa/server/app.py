@@ -104,7 +104,6 @@ DIAGNOSTIC_ERROR_CODES = {
     "parallel_tools",
     "tool_attempts_exhausted",
     "tool_round_limit",
-    "invalid_provenance",
     "required_component_specifications_missing",
     "invalid_arguments",
     "invalid_provenance",
@@ -377,7 +376,10 @@ def validate_chat_field_sources(
     if any(path not in allowed_assumptions for path in assumed):
         return {"error": "invalid_provenance", "pending": [], "assumed": []}
     if pending:
-        fields = list(dict.fromkeys(path.rsplit(".", 1)[-1] for path in pending))
+        fields = list(dict.fromkeys(
+            "target_component" if path == "entry_id" else path.rsplit(".", 1)[-1]
+            for path in pending
+        ))
         return {"error": None, "pending": fields, "pending_paths": pending, "assumed": assumed}
     return {"error": None, "pending": [], "pending_paths": [], "assumed": assumed}
 
