@@ -150,6 +150,162 @@ def test_quote_creation_rejects_reused_idempotency_key_with_different_payload(tm
     assert len(quotes["history"]) == 1
 
 
+def test_other_component_requires_price_or_explicit_customer_exclusion(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'other-component.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        headers, project = _create_project(client)
+        project_id = project["project_id"]
+        other = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **_write_headers()},
+            json={
+                "expected_version": 1,
+                "category": "other",
+                "name": "Custom insert tray",
+                "quantity_per_set": 2,
+                "quantity_unit": "box",
+                "specifications": {
+                    "size": "28 × 20 cm",
+                    "description": "Molded plastic tray",
+                },
+            },
+        )
+        entry = other.json()
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+        blocked = client.post(
+            f"/projects/{project_id}/quotes/preview",
+            headers=headers,
+            json={"expected_version": bom["project_version"]},
+        )
+        priced = client.patch(
+            f"/projects/{project_id}/components/{entry['entry_id']}",
+            headers={**headers, **_write_headers()},
+            json={
+                "expected_version": bom["project_version"],
+                "customer_unit_price": {
+                    "amount": "0.08",
+                    "currency": "CNY",
+                    "unit": "box",
+                },
+            },
+        )
+        priced_version = client.get(f"/projects/{project_id}/bom", headers=headers).json()[
+            "project_version"
+        ]
+        full_preview = client.post(
+            f"/projects/{project_id}/quotes/preview",
+            headers=headers,
+            json={"expected_version": priced_version},
+        )
+        standard = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **_write_headers()},
+            json={
+                "expected_version": priced_version,
+                "category": "card",
+                "name": "Character cards",
+                "quantity_per_set": 1,
+                "specifications": {"size": "standard", "material": "paper"},
+            },
+        )
+        current_version = client.get(f"/projects/{project_id}/bom", headers=headers).json()[
+            "project_version"
+        ]
+        excluded = client.patch(
+            f"/projects/{project_id}/components/{entry['entry_id']}",
+            headers={**headers, **_write_headers()},
+            json={"expected_version": current_version, "excluded_from_quote": True},
+        )
+        excluded_version = client.get(f"/projects/{project_id}/bom", headers=headers).json()[
+            "project_version"
+        ]
+        partial_preview = client.post(
+            f"/projects/{project_id}/quotes/preview",
+            headers=headers,
+            json={"expected_version": excluded_version},
+        )
+        saved, _ = _confirm_quote(
+            client,
+            project_id,
+            headers,
+            excluded_version,
+            "partial-quote",
+            "confirm-partial",
+        )
+        quote_state = client.get(f"/projects/{project_id}/quotes", headers=headers).json()
+        saved_bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert other.status_code == 201
+    assert entry["quantity_unit"] == "box"
+    assert entry["specifications"] == {
+        "size": "28 × 20 cm",
+        "description": "Molded plastic tray",
+    }
+    assert blocked.status_code == 422
+    assert blocked.json()["detail"]["blocking_fields"][0]["field"] == "customer_unit_price"
+    assert priced.status_code == 200
+    assert priced.json()["customer_unit_price"] == {
+        "amount": "0.08",
+        "currency": "CNY",
+        "unit": "box",
+        "source": "customer",
+    }
+    assert full_preview.status_code == 200
+    assert full_preview.json()["is_partial"] is False
+    assert full_preview.json()["line_items"][0]["line_total_fen"] == 16
+    assert partial_preview.status_code == 200
+    assert partial_preview.json()["is_partial"] is True
+    assert partial_preview.json()["excluded_items"][0]["name"] == "Custom insert tray"
+    assert saved.status_code == 201
+    assert saved.json()["is_partial"] is True
+    assert quote_state["current_quote"]["is_partial"] is True
+    assert quote_state["history"][0]["excluded_items"][0]["entry_id"] == entry["entry_id"]
+    assert saved_bom["items"][0]["excluded_from_quote"] is True
+
+
+def test_customer_price_per_dozen_is_calculated_against_normalized_piece_quantity(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'other-dozen-price.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        headers, project = _create_project(client)
+        response = client.post(
+            f"/projects/{project['project_id']}/components",
+            headers={**headers, **_write_headers()},
+            json={
+                "expected_version": 1,
+                "category": "other",
+                "name": "Wooden tokens",
+                "quantity_per_set": 1,
+                "quantity_unit": "dozen",
+                "customer_unit_price": {
+                    "amount": "0.96",
+                    "currency": "CNY",
+                    "unit": "dozen",
+                },
+            },
+        )
+        entry = response.json()
+        preview = client.post(
+            f"/projects/{project['project_id']}/quotes/preview",
+            headers=headers,
+            json={"expected_version": 2},
+        )
+
+    assert response.status_code == 201
+    assert entry["quantity_per_set"] == 12
+    assert entry["quantity_unit"] == "piece"
+    assert entry["customer_unit_price"]["unit"] == "dozen"
+    assert preview.status_code == 200
+    assert preview.json()["line_items"][0]["line_total_fen"] == 96
+    assert preview.json()["line_items"][0]["customer_unit_price"] == {
+        "amount": "0.96",
+        "currency": "CNY",
+        "unit": "dozen",
+        "source": "customer",
+    }
+
+
 def _create_project(client: TestClient) -> tuple[dict, dict]:
     session = client.post("/auth/session", json={"nickname": "Milo"}).json()
     headers = {"Authorization": f"Bearer {session['access_token']}"}

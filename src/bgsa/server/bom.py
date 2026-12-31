@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
@@ -5,8 +6,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints
 
 PositiveInteger = Annotated[StrictInt, Field(gt=0)]
 NonBlankText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
-Category = Literal["card", "die", "wooden_piece", "game_board", "box", "rulebook"]
-QuantityUnit = Literal["piece", "dozen"]
+Category = Literal["card", "die", "wooden_piece", "game_board", "box", "rulebook", "other"]
+QuantityUnit = NonBlankText
+CurrencyCode = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
+PositiveUnitPrice = Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=4)]
 
 
 class CardSpecifications(BaseModel):
@@ -57,6 +60,21 @@ class RulebookSpecifications(BaseModel):
     binding: NonBlankText | None = None
 
 
+class OtherSpecifications(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    size: NonBlankText | None = None
+    description: NonBlankText | None = None
+
+
+class CustomerUnitPrice(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    amount: PositiveUnitPrice
+    currency: CurrencyCode
+    unit: NonBlankText
+
+
 SPECIFICATION_SCHEMAS = {
     "card": CardSpecifications,
     "die": DieSpecifications,
@@ -64,6 +82,7 @@ SPECIFICATION_SCHEMAS = {
     "game_board": GameBoardSpecifications,
     "box": BoxSpecifications,
     "rulebook": RulebookSpecifications,
+    "other": OtherSpecifications,
 }
 
 
@@ -77,6 +96,8 @@ class ComponentInput(BaseModel):
     quantity_unit: QuantityUnit = "piece"
     specifications: dict[str, object] = Field(default_factory=dict)
     unpriced_attributes: dict[str, NonBlankText] = Field(default_factory=dict)
+    customer_unit_price: CustomerUnitPrice | None = None
+    excluded_from_quote: bool = False
 
 
 class ComponentPatch(BaseModel):
@@ -88,6 +109,8 @@ class ComponentPatch(BaseModel):
     quantity_unit: QuantityUnit | None = None
     specifications: dict[str, object] | None = None
     unpriced_attributes: dict[str, NonBlankText] | None = None
+    customer_unit_price: CustomerUnitPrice | None = None
+    excluded_from_quote: bool | None = None
 
 
 class ProductionSetUpdate(BaseModel):
@@ -100,14 +123,20 @@ class ProductionSetUpdate(BaseModel):
 def normalized_component(payload: ComponentInput, production_set_count: int) -> dict:
     schema = SPECIFICATION_SCHEMAS[payload.category]
     specifications = schema.model_validate(payload.specifications).model_dump(exclude_none=True)
-    quantity_per_set = payload.quantity_per_set * (12 if payload.quantity_unit == "dozen" else 1)
+    quantity_per_set, quantity_unit = _normalized_quantity(
+        payload.category, payload.quantity_per_set, payload.quantity_unit
+    )
+    if payload.category != "other" and payload.excluded_from_quote:
+        raise ValueError("只有其他配件可以明确排除于报价")
     return {
         "category": payload.category,
         "name": payload.name,
         "quantity_per_set": quantity_per_set,
-        "quantity_unit": "piece",
+        "quantity_unit": quantity_unit,
         "specifications": specifications,
         "unpriced_attributes": payload.unpriced_attributes,
+        "customer_unit_price": _normalized_customer_unit_price(payload.customer_unit_price),
+        "excluded_from_quote": payload.excluded_from_quote,
         "total_quantity": production_set_count * quantity_per_set,
     }
 
@@ -123,7 +152,29 @@ def normalized_component_patch(entry: dict, changes: dict, production_set_count:
     if "quantity_per_set" in changes or "quantity_unit" in changes:
         unit = changes.get("quantity_unit", entry["quantity_unit"])
         quantity = changes.get("quantity_per_set", entry["quantity_per_set"])
-        updated["quantity_per_set"] = quantity * (12 if unit == "dozen" else 1)
-        updated["quantity_unit"] = "piece"
+        updated["quantity_per_set"], updated["quantity_unit"] = _normalized_quantity(
+            entry["category"], quantity, unit
+        )
+    if "customer_unit_price" in changes:
+        updated["customer_unit_price"] = _normalized_customer_unit_price(
+            changes["customer_unit_price"]
+        )
+    if entry["category"] != "other" and updated.get("excluded_from_quote"):
+        raise ValueError("只有其他配件可以明确排除于报价")
     updated["total_quantity"] = production_set_count * updated["quantity_per_set"]
     return updated
+
+
+def _normalized_quantity(category: str, quantity: int, unit: str) -> tuple[int, str]:
+    if unit == "dozen":
+        return quantity * 12, "piece"
+    if category != "other" and unit != "piece":
+        raise ValueError("六类标准配件的数量单位须为个或打")
+    return quantity, unit
+
+
+def _normalized_customer_unit_price(price: CustomerUnitPrice | dict | None) -> dict | None:
+    if price is None:
+        return None
+    validated = CustomerUnitPrice.model_validate(price)
+    return {**validated.model_dump(mode="json"), "source": "customer"}
