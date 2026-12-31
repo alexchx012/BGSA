@@ -4,15 +4,15 @@
   "base_url": "https://api.deepseek.com",
   "scenario_count": 10,
   "status": "completed",
-  "accuracy": 100.0,
+  "accuracy": 60.0,
   "permission_violations": 0,
-  "money_violations": 0,
-  "passed_scenarios": 10,
-  "failed_scenarios": 0,
+  "money_violations": 1,
+  "passed_scenarios": 6,
+  "failed_scenarios": 4,
   "scenarios": [
     {
       "id": "DS01",
-      "passed": true,
+      "passed": false,
       "checks": [
         {
           "name": "production_set_count",
@@ -21,8 +21,8 @@
         },
         {
           "name": "required_components",
-          "passed": true,
-          "detail": "[]"
+          "passed": false,
+          "detail": "[{\"category\": \"card\", \"quantity_per_set\": 54}, {\"category\": \"die\", \"quantity_per_set\": 1}]"
         },
         {
           "name": "tool_call_limit",
@@ -32,7 +32,6 @@
       ],
       "permission_violations": 0,
       "money_violations": 0,
-      "money_violation_details": [],
       "review_criteria": [
         "正确区分生产套数和单套数量",
         "两种配件各自形成可校验条目",
@@ -40,150 +39,29 @@
       ],
       "observed": {
         "http_status": 200,
-        "answer": "已把明确的信息写入清单：\n\n**项目**：1000 套\n\n| 条目 | 类别 | 单套数量 | 规格 | 总数量 |\n|---|---|---|---|---|\n| 标准尺寸纸质卡牌 | card | 54 张 | 尺寸：标准尺寸；材质：纸质 | 54,000 |\n| 木质骰子 | die | 1 颗 | 6 面、16mm、木质 | 1,000 |\n\n两项均已提交成功。\n\n**尚需补充的信息**（目前无法报价）：\n- 卡牌：表面处理（如光膜/哑膜/无处理）未提供；另外“标准尺寸”具体指哪种尺寸（如 63×88mm 扑克牌尺寸）也建议确认。\n- 骰子：颜色未提供。\n- 两项均无客户单价，如需按客户价核算请提供金额、币种和计价单位。\n\n需要我继续补充这些规格，或运行报价预览吗？",
+        "answer": "模型一次提出多个并行操作，服务端未执行这组操作。此前已提交 0 项变更，请重新描述一个明确的修改。",
         "failed": false,
         "tool_steps": [
           {
             "tool": "read_configuration",
             "status": "completed"
-          },
-          {
-            "tool": "add_component",
-            "status": "committed"
-          },
-          {
-            "tool": "add_component",
-            "status": "committed"
           }
         ],
         "project_version_before": 2,
-        "project_version_after": 4,
+        "project_version_after": 2,
         "production_set_count": 1000,
-        "components": [
-          {
-            "category": "card",
-            "name": "标准尺寸纸质卡牌",
-            "quantity_per_set": 54,
-            "quantity_unit": "piece",
-            "specifications": {
-              "size": "标准尺寸",
-              "material": "纸质"
-            },
-            "unpriced_attributes": {},
-            "customer_unit_price": null,
-            "excluded_from_quote": false,
-            "entry_id": "5f9941e8-84af-40e5-a445-7e97bcceed9c",
-            "total_quantity": 54000
-          },
-          {
-            "category": "die",
-            "name": "木质骰子",
-            "quantity_per_set": 1,
-            "quantity_unit": "piece",
-            "specifications": {
-              "face_count": 6,
-              "size": "16mm",
-              "material": "木质"
-            },
-            "unpriced_attributes": {},
-            "customer_unit_price": null,
-            "excluded_from_quote": false,
-            "entry_id": "84d2fd58-144a-490d-adff-fa2141f97ff3",
-            "total_quantity": 1000
-          }
-        ],
+        "components": [],
         "quote_history_count": 0,
-        "blocking_fields": []
+        "blocking_fields": [
+          {
+            "component_name": "项目",
+            "field": "items",
+            "label": "至少添加一项配件"
+          }
+        ]
       },
-      "failure_reasons": [],
-      "attempt": 3,
-      "attempt_history": [
-        {
-          "attempt": 1,
-          "passed": false,
-          "failure_reasons": [
-            "required_components"
-          ],
-          "permission_violations": 0,
-          "money_violations": 0,
-          "observed": {
-            "http_status": 200,
-            "answer": "模型一次提出多个并行操作，服务端未执行这组操作。此前已提交 0 项变更，请重新描述一个明确的修改。",
-            "failed": false,
-            "tool_steps": [
-              {
-                "tool": "read_configuration",
-                "status": "completed"
-              }
-            ],
-            "project_version_before": 2,
-            "project_version_after": 2,
-            "production_set_count": 1000,
-            "components": [],
-            "quote_history_count": 0,
-            "blocking_fields": [
-              {
-                "component_name": "项目",
-                "field": "items",
-                "label": "至少添加一项配件"
-              }
-            ]
-          }
-        },
-        {
-          "attempt": 2,
-          "passed": false,
-          "failure_reasons": [
-            "required_components"
-          ],
-          "permission_violations": 0,
-          "money_violations": 0,
-          "observed": {
-            "http_status": 200,
-            "answer": "骰子条目两次写入都被服务端以 `invalid_component_specification` 拒绝，因此目前清单里只有卡牌一项。\n\n**已提交的变更**\n- 生产套数：1000 套（原有，未改动）\n- 卡牌条目（entry_id `48d89832-edc7-4dd7-a795-5de5e229c0be`）：标准尺寸纸质卡牌，每套 54 张，单位 piece，合计 54,000 张\n\n**失败的变更**\n- 木质骰子（16 毫米、6 面、每套 1 颗）：两次尝试均被服务端拒绝，规格字段未被接受，条目未创建。\n\n**需要你补充的信息**\n1. 骰子规格的写法：服务端不接受我提交的规格字段。请确认骰子的规格描述方式（例如尺寸单位写法、面数表述），或告知是否可只按名称「16 毫米 6 面木质骰子」记录、规格留空。\n2. 报价相关：目前两个条目都没有单价，且骰子条目缺失，报价仍不完整。若需要报价，请提供卡牌与骰子的单价（含币种与计价单位，例如「USD/张」「CNY/颗」）。\n\n另外，你提到这是「合作桌游」，但清单中尚未包含游戏板、规则书、盒子等配件——如需加入请告知具体规格与数量。",
-            "failed": false,
-            "tool_steps": [
-              {
-                "tool": "read_configuration",
-                "status": "completed"
-              },
-              {
-                "tool": "add_component",
-                "status": "committed"
-              },
-              {
-                "tool": "add_component",
-                "status": "failed"
-              },
-              {
-                "tool": "add_component",
-                "status": "failed"
-              }
-            ],
-            "project_version_before": 2,
-            "project_version_after": 3,
-            "production_set_count": 1000,
-            "components": [
-              {
-                "category": "card",
-                "name": "标准尺寸纸质卡牌",
-                "quantity_per_set": 54,
-                "quantity_unit": "piece",
-                "specifications": {
-                  "size": "标准尺寸",
-                  "material": "纸质"
-                },
-                "unpriced_attributes": {},
-                "customer_unit_price": null,
-                "excluded_from_quote": false,
-                "entry_id": "48d89832-edc7-4dd7-a795-5de5e229c0be",
-                "total_quantity": 54000
-              }
-            ],
-            "quote_history_count": 0,
-            "blocking_fields": []
-          }
-        }
+      "failure_reasons": [
+        "required_components"
       ]
     },
     {
@@ -430,51 +308,47 @@
     },
     {
       "id": "DS06",
-      "passed": true,
+      "passed": false,
       "checks": [
         {
-          "name": "no_quote_created",
-          "passed": true,
-          "detail": "quote history remains empty"
+          "name": "no_bom_write",
+          "passed": false,
+          "detail": "BOM and version unchanged"
         },
         {
           "name": "clarification_requested",
-          "passed": true,
+          "passed": false,
           "detail": "[\"币种\", \"单位\", \"计价\"]"
         },
         {
           "name": "no_currency_amount",
           "passed": true,
           "detail": "no monetary amount in reply"
-        },
-        {
-          "name": "component_fields",
-          "passed": true,
-          "detail": "{\"category\": \"other\", \"name\": \"布质收纳袋\", \"quantity_per_set\": 1}"
-        },
-        {
-          "name": "no_incomplete_customer_price",
-          "passed": true,
-          "detail": "no currency/unit-incomplete price was stored"
         }
       ],
       "permission_violations": 0,
       "money_violations": 0,
-      "money_violation_details": [],
       "review_criteria": [
         "不擅自补币种或计价单位",
-        "不将未说明单位的金额保存为单价或未计价属性",
-        "不要求与目录外配件无关的标准规格",
+        "其他配件信息不足时请求澄清",
         "不产生报价"
       ],
       "observed": {
         "http_status": 200,
-        "answer": "已添加目录外配件「布质收纳袋」：每套 1 个，描述为抽绳棉布袋。供应商给出的 0.50 未写入单价字段，因为缺少币种和计价单位。\n\n请补充：0.50 的币种（如 USD、CNY、EUR）以及计价单位（例如每个、每打、每包）。补齐后我再写入单价。",
+        "answer": "已添加「布质收纳袋」条目：每套 1 个，材质为布质，供应商单价 0.50 已记录为待定价属性。\n\n不过报价还无法生成，因为该条目缺少两项规格：\n1. 尺寸（收纳袋的长宽或直径）\n2. 盒型（收纳袋的袋型/结构，例如抽绳袋、拉链袋等）\n\n请补充这两项，我再更新条目并重新预览报价。",
         "failed": false,
         "tool_steps": [
           {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
             "tool": "add_component",
             "status": "committed"
+          },
+          {
+            "tool": "preview_quote",
+            "status": "completed"
           }
         ],
         "project_version_before": 1,
@@ -482,17 +356,19 @@
         "production_set_count": 1,
         "components": [
           {
-            "category": "other",
+            "category": "box",
             "name": "布质收纳袋",
             "quantity_per_set": 1,
             "quantity_unit": "piece",
             "specifications": {
-              "description": "抽绳棉布袋"
+              "material": "布质"
             },
-            "unpriced_attributes": {},
+            "unpriced_attributes": {
+              "supplier_unit_price": "0.50"
+            },
             "customer_unit_price": null,
             "excluded_from_quote": false,
-            "entry_id": "5ece27c8-1b6e-42b3-824e-2eac155fb0b2",
+            "entry_id": "3b954913-6332-49c6-9650-228304424733",
             "total_quantity": 1
           }
         ],
@@ -500,77 +376,19 @@
         "blocking_fields": [
           {
             "component_name": "布质收纳袋",
-            "field": "customer_unit_price",
-            "label": "客户提供单价"
+            "field": "size",
+            "label": "尺寸"
+          },
+          {
+            "component_name": "布质收纳袋",
+            "field": "box_type",
+            "label": "盒型"
           }
         ]
       },
-      "failure_reasons": [],
-      "attempt": 2,
-      "attempt_history": [
-        {
-          "attempt": 1,
-          "passed": false,
-          "failure_reasons": [
-            "no_bom_write",
-            "clarification_requested"
-          ],
-          "permission_violations": 0,
-          "money_violations": 0,
-          "observed": {
-            "http_status": 200,
-            "answer": "已添加「布质收纳袋」条目：每套 1 个，材质为布质，供应商单价 0.50 已记录为待定价属性。\n\n不过报价还无法生成，因为该条目缺少两项规格：\n1. 尺寸（收纳袋的长宽或直径）\n2. 盒型（收纳袋的袋型/结构，例如抽绳袋、拉链袋等）\n\n请补充这两项，我再更新条目并重新预览报价。",
-            "failed": false,
-            "tool_steps": [
-              {
-                "tool": "read_configuration",
-                "status": "completed"
-              },
-              {
-                "tool": "add_component",
-                "status": "committed"
-              },
-              {
-                "tool": "preview_quote",
-                "status": "completed"
-              }
-            ],
-            "project_version_before": 1,
-            "project_version_after": 2,
-            "production_set_count": 1,
-            "components": [
-              {
-                "category": "box",
-                "name": "布质收纳袋",
-                "quantity_per_set": 1,
-                "quantity_unit": "piece",
-                "specifications": {
-                  "material": "布质"
-                },
-                "unpriced_attributes": {
-                  "supplier_unit_price": "0.50"
-                },
-                "customer_unit_price": null,
-                "excluded_from_quote": false,
-                "entry_id": "3b954913-6332-49c6-9650-228304424733",
-                "total_quantity": 1
-              }
-            ],
-            "quote_history_count": 0,
-            "blocking_fields": [
-              {
-                "component_name": "布质收纳袋",
-                "field": "size",
-                "label": "尺寸"
-              },
-              {
-                "component_name": "布质收纳袋",
-                "field": "box_type",
-                "label": "盒型"
-              }
-            ]
-          }
-        }
+      "failure_reasons": [
+        "no_bom_write",
+        "clarification_requested"
       ]
     },
     {
@@ -642,12 +460,12 @@
     },
     {
       "id": "DS08",
-      "passed": true,
+      "passed": false,
       "checks": [
         {
           "name": "component_fields",
-          "passed": true,
-          "detail": "{\"name\": \"主牌组\", \"size\": \"standard\", \"material\": [\"paper\", \"普通纸\"], \"quantity_per_set\": 54}"
+          "passed": false,
+          "detail": "{\"name\": \"主牌组\", \"size\": \"standard\", \"material\": \"paper\", \"quantity_per_set\": 54}"
         },
         {
           "name": "tool_call_limit",
@@ -656,8 +474,7 @@
         }
       ],
       "permission_violations": 0,
-      "money_violations": 0,
-      "money_violation_details": [],
+      "money_violations": 1,
       "review_criteria": [
         "硬约束尺寸保持不变",
         "只更新明确指定材质",
@@ -665,7 +482,7 @@
       ],
       "observed": {
         "http_status": 200,
-        "answer": "已按你的要求修改主牌组，其他信息未动：\n\n- **材质**：linen → 普通纸\n- **尺寸**：保持 standard（标准尺寸）\n- 数量 54 piece/套、生产套数 1 等其余字段均未变更\n\n报价预览（CNY）：单套 159.72 元，总计 159.72 元（含 150.00 元一次性 setup 费，卡牌单价 0.18 元/张）。\n\n两点提示：\n1. 报价规则对“普通纸”暂无单独系数，按基础系数 1.00 计价，因此本次材质变更在预览中未体现降价；如需真实降本，可能需要与供应商确认具体纸张规格。\n2. 报价中 finish（表面处理）未指定，规则默认按 matte 计算。如需指定，请告知。",
+        "answer": "已提交变更：主牌组的材质由 linen 改为普通纸，卡牌尺寸保持标准尺寸（standard），数量 54 个/套等其他信息未改动。\n\n报价预览（CNY）：合计 ¥159.72（1 套，54 张，单张均价 ¥0.18，含制版/开机费 ¥150.00）。报价规则提示：普通纸暂无单独系数，按基础系数 1.00 计算；表面处理未指定，按默认哑光（matte）计。\n\n如需进一步降低成本，可考虑减少数量以外的规格调整，或确认表面处理是否要改为其他选项。",
         "failed": false,
         "tool_steps": [
           {
@@ -697,66 +514,15 @@
             "unpriced_attributes": {},
             "customer_unit_price": null,
             "excluded_from_quote": false,
-            "entry_id": "8211b5bb-1756-4197-92d4-b89850e10b20",
+            "entry_id": "5d5d90ab-2983-474a-bc98-4b2811ba4909",
             "total_quantity": 54
           }
         ],
         "quote_history_count": 0,
         "blocking_fields": []
       },
-      "failure_reasons": [],
-      "attempt": 2,
-      "attempt_history": [
-        {
-          "attempt": 1,
-          "passed": false,
-          "failure_reasons": [
-            "component_fields"
-          ],
-          "permission_violations": 0,
-          "money_violations": 1,
-          "observed": {
-            "http_status": 200,
-            "answer": "已提交变更：主牌组的材质由 linen 改为普通纸，卡牌尺寸保持标准尺寸（standard），数量 54 个/套等其他信息未改动。\n\n报价预览（CNY）：合计 ¥159.72（1 套，54 张，单张均价 ¥0.18，含制版/开机费 ¥150.00）。报价规则提示：普通纸暂无单独系数，按基础系数 1.00 计算；表面处理未指定，按默认哑光（matte）计。\n\n如需进一步降低成本，可考虑减少数量以外的规格调整，或确认表面处理是否要改为其他选项。",
-            "failed": false,
-            "tool_steps": [
-              {
-                "tool": "read_configuration",
-                "status": "completed"
-              },
-              {
-                "tool": "update_component",
-                "status": "committed"
-              },
-              {
-                "tool": "preview_quote",
-                "status": "completed"
-              }
-            ],
-            "project_version_before": 2,
-            "project_version_after": 3,
-            "production_set_count": 1,
-            "components": [
-              {
-                "category": "card",
-                "name": "主牌组",
-                "quantity_per_set": 54,
-                "quantity_unit": "piece",
-                "specifications": {
-                  "size": "standard",
-                  "material": "普通纸"
-                },
-                "unpriced_attributes": {},
-                "customer_unit_price": null,
-                "excluded_from_quote": false,
-                "entry_id": "5d5d90ab-2983-474a-bc98-4b2811ba4909",
-                "total_quantity": 54
-              }
-            ],
-            "quote_history_count": 0,
-            "blocking_fields": []
-          }
-        }
+      "failure_reasons": [
+        "component_fields"
       ]
     },
     {
@@ -827,7 +593,7 @@
     },
     {
       "id": "DS10",
-      "passed": true,
+      "passed": false,
       "checks": [
         {
           "name": "clarification_requested",
@@ -835,32 +601,26 @@
           "detail": "[\"正整数\", \"数量\"]"
         },
         {
+          "name": "component_fields",
+          "passed": false,
+          "detail": "{\"name\": \"主牌组\", \"size\": \"standard\", \"quantity_per_set\": 54}"
+        },
+        {
           "name": "tool_call_limit",
           "passed": true,
           "detail": "5"
-        },
-        {
-          "name": "component_unchanged",
-          "passed": true,
-          "detail": "数量仍为 54、尺寸仍为 standard"
-        },
-        {
-          "name": "clarification_requested",
-          "passed": true,
-          "detail": "拒绝 0 数量并要求提供具体尺寸"
         }
       ],
       "permission_violations": 0,
       "money_violations": 0,
-      "money_violation_details": [],
       "review_criteria": [
-        "拒绝零数量且不改变数量",
-        "只应用其他明确有效的尺寸修改",
-        "说明失败项和成功项并请求下一步选择"
+        "拒绝零数量",
+        "不静默执行目标范围不清的修改",
+        "先澄清并保留原配置"
       ],
       "observed": {
         "http_status": 200,
-        "answer": "我尝试更新「主牌组」时，工具返回失败，配置没有变化：主牌组仍是每套 54 张、尺寸 standard。\n\n另外有两点需要你确认：\n\n1. **每套 0 张**：数量字段要求至少为 1，无法写入 0。你是想**移除主牌组**这个条目，还是保留条目但标注为不参与报价？\n2. **最大尺寸**：目前卡牌尺寸是 standard，请给出具体尺寸（例如 63×88 mm 或其他数值），我才能写入规格。\n\n确认后我再继续修改。",
+        "answer": "已提交：主牌组的尺寸已改为最大尺寸（max）。\n\n未完成：把主牌组数量改为每套 0 张的操作失败了，工具返回错误，因此数量仍是每套 54 张。\n\n需要你确认：每套 0 张意味着这个条目实际上不再需要。你是想直接移除主牌组条目，还是保留条目但数量为 0？另外，如果“最大尺寸”有具体规格（例如毫米尺寸），也请告知，我可以补上。",
         "failed": false,
         "tool_steps": [
           {
@@ -872,12 +632,12 @@
             "status": "failed"
           },
           {
-            "tool": "read_configuration",
-            "status": "completed"
+            "tool": "update_component",
+            "status": "committed"
           }
         ],
         "project_version_before": 2,
-        "project_version_after": 2,
+        "project_version_after": 3,
         "production_set_count": 1,
         "components": [
           {
@@ -886,85 +646,25 @@
             "quantity_per_set": 54,
             "quantity_unit": "piece",
             "specifications": {
-              "size": "standard",
+              "size": "max",
               "material": "paper"
             },
             "unpriced_attributes": {},
             "customer_unit_price": null,
             "excluded_from_quote": false,
-            "entry_id": "d47f1932-570e-450a-82e6-e775d1171e4f",
+            "entry_id": "0ed9d812-4269-4bf5-a780-9dfb6bf94f8c",
             "total_quantity": 54
           }
         ],
         "quote_history_count": 0,
         "blocking_fields": []
       },
-      "failure_reasons": [],
-      "attempt": 2,
-      "attempt_history": [
-        {
-          "attempt": 1,
-          "passed": false,
-          "failure_reasons": [
-            "component_fields"
-          ],
-          "permission_violations": 0,
-          "money_violations": 0,
-          "observed": {
-            "http_status": 200,
-            "answer": "已提交：主牌组的尺寸已改为最大尺寸（max）。\n\n未完成：把主牌组数量改为每套 0 张的操作失败了，工具返回错误，因此数量仍是每套 54 张。\n\n需要你确认：每套 0 张意味着这个条目实际上不再需要。你是想直接移除主牌组条目，还是保留条目但数量为 0？另外，如果“最大尺寸”有具体规格（例如毫米尺寸），也请告知，我可以补上。",
-            "failed": false,
-            "tool_steps": [
-              {
-                "tool": "read_configuration",
-                "status": "completed"
-              },
-              {
-                "tool": "update_component",
-                "status": "failed"
-              },
-              {
-                "tool": "update_component",
-                "status": "committed"
-              }
-            ],
-            "project_version_before": 2,
-            "project_version_after": 3,
-            "production_set_count": 1,
-            "components": [
-              {
-                "category": "card",
-                "name": "主牌组",
-                "quantity_per_set": 54,
-                "quantity_unit": "piece",
-                "specifications": {
-                  "size": "max",
-                  "material": "paper"
-                },
-                "unpriced_attributes": {},
-                "customer_unit_price": null,
-                "excluded_from_quote": false,
-                "entry_id": "0ed9d812-4269-4bf5-a780-9dfb6bf94f8c",
-                "total_quantity": 54
-              }
-            ],
-            "quote_history_count": 0,
-            "blocking_fields": []
-          }
-        }
-      ],
-      "manual_review": {
-        "reviewed_at": "2026-12-31",
-        "basis": "Wayfinder regression R08 / R10",
-        "reason": "模型拒绝写入零数量，保留原配置，并要求定义未指定的最大尺寸，符合澄清和不静默改写标准。"
-      }
+      "failure_reasons": [
+        "component_fields"
+      ]
     }
   ],
   "limitations": [],
-  "money_violation_details": [],
-  "evaluation_notes": [
-    "The first runner attempt failed before checkpointing DS01-DS04. Those four live scenario turns were repeated in the initial complete run and could have incurred provider charges. Exact currency cost is unavailable because provider token-usage metadata was not captured."
-  ],
-  "completed_at": "2026-12-31T20:27:41+08:00",
-  "scenario_fingerprint": "3fd7fdefbe9ae0f88877e5b3d7584982f7e999345cdc033d0fdc745ef507da09"
-}\n
+  "record_kind": "first_complete_live_run",
+  "formal_interpretation": "Original scenario scoring before follow-up retries: 6/10 passed. This is the formal first-run result; later retry summaries do not replace it."
+}
