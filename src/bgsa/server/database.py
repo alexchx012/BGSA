@@ -1,7 +1,18 @@
 from collections.abc import Iterator
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, create_engine
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    JSON,
+    String,
+    UniqueConstraint,
+    create_engine,
+    inspect,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 
@@ -29,6 +40,38 @@ class Project(Base):
     content: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+
+
+class ConfigurationChange(Base):
+    __tablename__ = "configuration_changes"
+    __table_args__ = (UniqueConstraint("project_id", "version"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    operation_id: Mapped[str] = mapped_column(String(128))
+    step_id: Mapped[str] = mapped_column(String(128))
+    changes: Mapped[list] = mapped_column(JSON)
+    undo_of: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class OperationReceipt(Base):
+    __tablename__ = "operation_receipts"
+    __table_args__ = (UniqueConstraint("subject_id", "operation_id", "step_id"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("subjects.id"), index=True)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id"), index=True, nullable=True
+    )
+    operation_id: Mapped[str] = mapped_column(String(128))
+    step_id: Mapped[str] = mapped_column(String(128))
+    request_hash: Mapped[str] = mapped_column(String(64))
+    status_code: Mapped[int] = mapped_column(Integer)
+    response: Mapped[dict | list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class SubjectAccess(Base):
@@ -96,6 +139,12 @@ def create_session_factory(database_url: str) -> sessionmaker[Session]:
 def initialize_schema(factory: sessionmaker[Session]) -> None:
     engine = factory.kw["bind"]
     Base.metadata.create_all(engine)
+    project_columns = {column["name"] for column in inspect(engine).get_columns("projects")}
+    if "version" not in project_columns:
+        with engine.begin() as connection:
+            connection.execute(
+                text("ALTER TABLE projects ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+            )
 
 
 def utc_now() -> datetime:

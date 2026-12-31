@@ -70,6 +70,7 @@ SPECIFICATION_SCHEMAS = {
 class ComponentInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_version: PositiveInteger
     category: Category
     name: NonBlankText
     quantity_per_set: PositiveInteger
@@ -81,6 +82,7 @@ class ComponentInput(BaseModel):
 class ComponentPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_version: PositiveInteger
     name: NonBlankText | None = None
     quantity_per_set: PositiveInteger | None = None
     quantity_unit: QuantityUnit | None = None
@@ -91,6 +93,7 @@ class ComponentPatch(BaseModel):
 class ProductionSetUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_version: PositiveInteger
     production_set_count: PositiveInteger
 
 

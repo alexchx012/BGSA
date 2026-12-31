@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -6,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PySide6.QtWidgets import QApplication
 
+import bgsa.client.window as window_module
 from bgsa.client.api import BgsaApiClient
 from bgsa.client.credentials import DpapiCredentialStore
 from bgsa.client.workbench import ProjectWorkspace
@@ -225,3 +227,91 @@ def test_customer_access_key_is_exchanged_for_session_without_being_saved(tmp_pa
     assert created["name"] == "Authorized game"
     assert credentials.load() is not None
     assert credentials.load() != access_key
+
+
+def test_workbench_displays_field_history_and_undo_creates_a_new_version(tmp_path):
+    application = QApplication.instance() or QApplication([])
+    app = create_app(f"sqlite:///{tmp_path / 'history-workbench.db'}", trial_mode=True)
+    credentials = MemoryCredentialStore()
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
+        workspace.open("Milo")
+        project = workspace.create_project("Clockwork Islands", "First draft")
+        window = WorkbenchWindow(workspace)
+
+        window.brief_input.setPlainText("Revised draft")
+        window.save_button.click()
+
+        assert window.changes_table.rowCount() == 1
+        assert "First draft → Revised draft" in window.changes_table.item(0, 2).text()
+        change_version = int(window.changes_table.item(0, 0).text())
+        window.changes_table.selectRow(0)
+        window.undo_change_button.click()
+
+        assert workspace.current_project["version"] == change_version + 1
+        assert workspace.current_project["content"]["brief"] == "First draft"
+        assert window.changes_table.rowCount() == 2
+        assert window.changes_table.item(0, 3).text() == str(change_version)
+        window.close()
+
+    application.processEvents()
+
+
+def test_workbench_offers_reapply_after_a_version_conflict(tmp_path, monkeypatch):
+    application = QApplication.instance() or QApplication([])
+    app = create_app(f"sqlite:///{tmp_path / 'conflict-workbench.db'}", trial_mode=True)
+    credentials = MemoryCredentialStore()
+
+    class Button:
+        def __init__(self, label):
+            self.label = label
+
+    class ConflictDialog:
+        ButtonRole = SimpleNamespace(AcceptRole=1, ActionRole=2, RejectRole=3)
+        last = None
+
+        def __init__(self, _parent):
+            self.buttons = []
+            self.selected = None
+            ConflictDialog.last = self
+
+        def setWindowTitle(self, _title):
+            pass
+
+        def setText(self, text):
+            self.message = text
+
+        def addButton(self, label, _role):
+            button = Button(label)
+            self.buttons.append(button)
+            return button
+
+        def exec(self):
+            self.selected = self.buttons[1]
+
+        def clickedButton(self):
+            return self.selected
+
+    monkeypatch.setattr(window_module, "QMessageBox", ConflictDialog)
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
+        workspace.open("Milo")
+        workspace.create_project("Original name", "First draft")
+        window = WorkbenchWindow(workspace)
+        concurrent_workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), credentials
+        )
+        concurrent_workspace.open()
+        concurrent_workspace.save_project("Concurrent name", {"brief": "First draft"})
+
+        window.name_input.setText("My local name")
+        window.save_button.click()
+
+        assert workspace.current_project["name"] == "My local name"
+        assert workspace.current_project["version"] == 3
+        assert "当前值：/name = Concurrent name" in ConflictDialog.last.message
+        assert ConflictDialog.last.buttons[1].label == "重新应用我的修改"
+        window.close()
+
+    application.processEvents()

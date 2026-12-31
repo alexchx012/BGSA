@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMessageBox,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
@@ -66,6 +67,7 @@ class WorkbenchWindow(QMainWindow):
         self.pages = QTabWidget()
         self.pages.addTab(self._build_project_page(), "项目概览")
         self.pages.addTab(self._build_bom_page(), "配件清单与规格")
+        self.pages.addTab(self._build_changes_page(), "配置变更记录")
         layout.addWidget(self.pages)
         self.setCentralWidget(host)
         self.statusBar().showMessage("已连接 · 测试版")
@@ -159,6 +161,20 @@ class WorkbenchWindow(QMainWindow):
             layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
         return page
 
+    def _build_changes_page(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        self.changes_table = QTableWidget(0, 4)
+        self.changes_table.setHorizontalHeaderLabels(
+            ["版本", "时间", "字段前后值", "撤销来源"]
+        )
+        self.changes_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        layout.addWidget(self.changes_table)
+        self.undo_change_button = PushButton("撤销所选变更")
+        self.undo_change_button.clicked.connect(self._undo_selected_change)
+        layout.addWidget(self.undo_change_button, alignment=Qt.AlignmentFlag.AlignLeft)
+        return page
+
     def _refresh_projects(self) -> None:
         current_id = (
             self.workspace.current_project["project_id"]
@@ -178,6 +194,7 @@ class WorkbenchWindow(QMainWindow):
         self.project_selector.blockSignals(False)
         self.save_button.setEnabled(self.workspace.current_project is not None)
         self._show_bom(self.workspace.bom)
+        self._refresh_changes()
         if self.workspace.current_project:
             self._show_project(self.workspace.current_project)
         else:
@@ -195,6 +212,7 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_project(project)
         self._show_bom(self.workspace.bom)
+        self._refresh_changes()
         self.save_button.setEnabled(True)
 
     def _create_project(self) -> None:
@@ -210,15 +228,14 @@ class WorkbenchWindow(QMainWindow):
         self.statusBar().showMessage("配置项目已提交到服务端")
 
     def _save_project(self) -> None:
-        try:
-            self.workspace.save_project(
-                self.name_input.text(), {"brief": self.brief_input.toPlainText()}
-            )
-        except ApiError as error:
-            self.statusBar().showMessage(_error_message(error))
+        name = self.name_input.text()
+        content = {"brief": self.brief_input.toPlainText()}
+        if not self._run_versioned_edit(
+            lambda version: self.workspace.save_project(name, content, version),
+            "项目内容已保存到服务端",
+        ):
             return
         self._refresh_projects()
-        self.statusBar().showMessage("项目内容已保存到服务端")
 
     def _reload_bom(self) -> None:
         try:
@@ -232,26 +249,31 @@ class WorkbenchWindow(QMainWindow):
     def _save_production_count(self) -> None:
         try:
             count = self._positive_integer(self.production_set_count_input.text())
-            self.workspace.update_production_set_count(count)
-        except (ApiError, ValueError) as error:
-            self.statusBar().showMessage(
-                _error_message(error) if isinstance(error, ApiError) else f"生产套数无效：{error}"
-            )
+        except ValueError as error:
+            self.statusBar().showMessage(f"生产套数无效：{error}")
+            return
+        if not self._run_versioned_edit(
+            lambda version: self.workspace.update_production_set_count(count, version),
+            "生产套数及配件总数量已保存到服务端",
+        ):
             return
         self._show_bom(self.workspace.bom)
-        self.statusBar().showMessage("生产套数及配件总数量已保存到服务端")
+        self._refresh_changes()
 
     def _create_component(self) -> None:
         try:
             quantity = self._positive_integer(self.component_quantity_input.text())
-            self.workspace.create_component(self._component_payload(quantity))
-        except (ApiError, ValueError, json.JSONDecodeError) as error:
-            self.statusBar().showMessage(
-                _error_message(error) if isinstance(error, ApiError) else f"配件信息无效：{error}"
-            )
+            component = self._component_payload(quantity)
+        except (ValueError, json.JSONDecodeError) as error:
+            self.statusBar().showMessage(f"配件信息无效：{error}")
+            return
+        if not self._run_versioned_edit(
+            lambda version: self.workspace.create_component(component, version),
+            "配件条目已保存到服务端",
+        ):
             return
         self._show_bom(self.workspace.bom)
-        self.statusBar().showMessage("配件条目已保存到服务端")
+        self._refresh_changes()
 
     def _save_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -268,16 +290,17 @@ class WorkbenchWindow(QMainWindow):
             selected_category = self.category_labels[self.component_category.currentText()]
             if selected_category != selected_component["category"]:
                 raise ValueError("配件类别不可直接修改，请添加新条目后再移除旧条目")
-            self.workspace.update_component(
-                entry_id, self._component_payload(quantity, include_category=False)
-            )
-        except (ApiError, ValueError, json.JSONDecodeError) as error:
-            self.statusBar().showMessage(
-                _error_message(error) if isinstance(error, ApiError) else f"配件信息无效：{error}"
-            )
+            component = self._component_payload(quantity, include_category=False)
+        except (ValueError, json.JSONDecodeError) as error:
+            self.statusBar().showMessage(f"配件信息无效：{error}")
+            return
+        if not self._run_versioned_edit(
+            lambda version: self.workspace.update_component(entry_id, component, version),
+            "所选配件条目已保存到服务端",
+        ):
             return
         self._show_bom(self.workspace.bom)
-        self.statusBar().showMessage("所选配件条目已保存到服务端")
+        self._refresh_changes()
 
     def _remove_component(self) -> None:
         row = self.bom_table.currentRow()
@@ -285,13 +308,89 @@ class WorkbenchWindow(QMainWindow):
             self.statusBar().showMessage("请先选择要移除的配件条目")
             return
         entry_id = self.bom_table.item(row, 0).text()
-        try:
-            self.workspace.remove_component(entry_id)
-        except ApiError as error:
-            self.statusBar().showMessage(_error_message(error))
+        if not self._run_versioned_edit(
+            lambda version: self.workspace.remove_component(entry_id, version),
+            "所选配件条目已明确移除",
+        ):
             return
         self._show_bom(self.workspace.bom)
-        self.statusBar().showMessage("所选配件条目已明确移除")
+        self._refresh_changes()
+
+    def _run_versioned_edit(self, operation, success_message: str) -> bool:
+        try:
+            operation(None)
+        except ApiError as error:
+            if error.code != "project_version_conflict":
+                self.statusBar().showMessage(_error_message(error))
+                return False
+            detail = error.detail
+            conflict_fields = detail.get("conflict_fields", [])
+            field_summary = ", ".join(conflict_fields) if conflict_fields else "无重叠字段"
+            current_values = "; ".join(
+                f"{field} = {_display_change_value(value, True)}"
+                for field, value in detail.get("current_values", {}).items()
+            )
+            dialog = QMessageBox(self)
+            dialog.setWindowTitle("项目版本已更新")
+            dialog.setText(
+                f"服务端当前版本为 {detail.get('current_version')}。"
+                f"冲突字段：{field_summary}。当前值：{current_values or '无'}。"
+                "请选择如何处理本次编辑。"
+            )
+            reload_button = dialog.addButton(
+                "采用服务端版本", QMessageBox.ButtonRole.AcceptRole
+            )
+            retry_label = "合并并重试" if not conflict_fields else "重新应用我的修改"
+            retry_button = dialog.addButton(retry_label, QMessageBox.ButtonRole.ActionRole)
+            dialog.addButton("稍后处理", QMessageBox.ButtonRole.RejectRole)
+            dialog.exec()
+            if dialog.clickedButton() == reload_button:
+                self.workspace.reload_current_project()
+                self._refresh_projects()
+                self.statusBar().showMessage("已采用服务端当前版本")
+                return False
+            if dialog.clickedButton() != retry_button:
+                self.statusBar().showMessage("当前编辑仍保留，尚未提交")
+                return False
+            try:
+                operation(detail.get("current_version"))
+            except ApiError as retry_error:
+                self.statusBar().showMessage(_error_message(retry_error))
+                return False
+        self.statusBar().showMessage(success_message)
+        return True
+
+    def _refresh_changes(self) -> None:
+        records = self.workspace.list_changes()
+        self.changes_table.setRowCount(len(records))
+        for row, record in enumerate(records):
+            fields = "; ".join(
+                f"{change['path']} "
+                f"{_display_change_value(change['before'], change['before_exists'])} → "
+                f"{_display_change_value(change['after'], change['after_exists'])}"
+                for change in record["changes"]
+            )
+            values = [
+                str(record["version"]),
+                record["created_at"],
+                fields,
+                str(record["undo_of"] or ""),
+            ]
+            for column, value in enumerate(values):
+                self.changes_table.setItem(row, column, QTableWidgetItem(value))
+
+    def _undo_selected_change(self) -> None:
+        row = self.changes_table.currentRow()
+        if row < 0:
+            self.statusBar().showMessage("请先选择要撤销的配置变更")
+            return
+        change_version = int(self.changes_table.item(row, 0).text())
+        if not self._run_versioned_edit(
+            lambda version: self.workspace.undo_change(change_version, version),
+            "配置变更已通过新的反向记录撤销",
+        ):
+            return
+        self._refresh_projects()
 
     def _component_payload(self, quantity: int, include_category: bool = True) -> dict:
         specifications = json.loads(self.component_specifications_input.toPlainText() or "{}")
@@ -406,3 +505,11 @@ def _error_message(error: ApiError) -> str:
     if error.code == "project_limit_reached":
         return "访问主体的项目额度已用完。"
     return f"服务端拒绝了请求（{error.code}，HTTP {error.status_code}）。"
+
+
+def _display_change_value(value, exists: bool) -> str:
+    if not exists:
+        return "（不存在）"
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)

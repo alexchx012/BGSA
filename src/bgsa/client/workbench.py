@@ -65,44 +65,121 @@ class ProjectWorkspace:
             self.bom = {"production_set_count": 1, "items": []}
         else:
             self.bom = self.api.get_bom(self.current_project["project_id"])
+            self.current_project["version"] = self.bom["project_version"]
         return self.bom
 
-    def update_production_set_count(self, count: int) -> dict[str, Any]:
+    def update_production_set_count(
+        self, count: int, expected_version: int | None = None
+    ) -> dict[str, Any]:
         if self.current_project is None:
             raise RuntimeError("No configuration project is selected")
-        self.bom = self.api.update_bom(self.current_project["project_id"], count)
+        version = (
+            self.current_project["version"] if expected_version is None else expected_version
+        )
+        self.bom = self.api.update_bom(
+            self.current_project["project_id"], count, version
+        )
+        self.current_project["version"] = self.bom["project_version"]
         return self.bom
 
-    def create_component(self, component: dict[str, Any]) -> dict[str, Any]:
+    def create_component(
+        self, component: dict[str, Any], expected_version: int | None = None
+    ) -> dict[str, Any]:
         if self.current_project is None:
             raise RuntimeError("No configuration project is selected")
-        created = self.api.create_component(self.current_project["project_id"], component)
+        version = (
+            self.current_project["version"] if expected_version is None else expected_version
+        )
+        created = self.api.create_component(
+            self.current_project["project_id"], component, version
+        )
         self.reload_bom()
         return created
 
-    def update_component(self, entry_id: str, component: dict[str, Any]) -> dict[str, Any]:
+    def update_component(
+        self,
+        entry_id: str,
+        component: dict[str, Any],
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         if self.current_project is None:
             raise RuntimeError("No configuration project is selected")
+        version = (
+            self.current_project["version"] if expected_version is None else expected_version
+        )
         updated = self.api.update_component(
-            self.current_project["project_id"], entry_id, component
+            self.current_project["project_id"], entry_id, component, version
         )
         self.reload_bom()
         return updated
 
-    def remove_component(self, entry_id: str) -> None:
+    def remove_component(
+        self, entry_id: str, expected_version: int | None = None
+    ) -> None:
         if self.current_project is None:
             raise RuntimeError("No configuration project is selected")
-        self.api.remove_component(self.current_project["project_id"], entry_id)
+        version = (
+            self.current_project["version"] if expected_version is None else expected_version
+        )
+        self.api.remove_component(self.current_project["project_id"], entry_id, version)
+        self.current_project["version"] = version + 1
         self.reload_bom()
 
-    def save_project(self, name: str, content: dict[str, Any]) -> dict[str, Any]:
+    def save_project(
+        self,
+        name: str,
+        content: dict[str, Any],
+        expected_version: int | None = None,
+    ) -> dict[str, Any]:
         if self.current_project is None:
             raise RuntimeError("No configuration project is selected")
-        latest_project = self.api.get_project(self.current_project["project_id"])
-        updated_content = dict(latest_project.get("content", {}))
-        updated_content.update(content)
-        self.current_project = self.api.update_project(
-            self.current_project["project_id"], name, updated_content
+        current_content = self.current_project.get("content", {})
+        changes = {}
+        if name != self.current_project["name"]:
+            changes["name"] = name
+        content_patch = {
+            key: value for key, value in content.items() if current_content.get(key) != value
+        }
+        if content_patch:
+            changes["content"] = content_patch
+        if not changes:
+            return self.current_project
+        version = (
+            self.current_project["version"] if expected_version is None else expected_version
         )
+        self.current_project = self.api.update_project(
+            self.current_project["project_id"],
+            version,
+            changes,
+        )
+        self.refresh_projects()
+        return self.current_project
+
+    def reload_current_project(self) -> dict[str, Any] | None:
+        if self.current_project is None:
+            return None
+        project_id = self.current_project["project_id"]
+        self.current_project = self.api.get_project(project_id)
+        self.reload_bom()
+        self.refresh_projects()
+        return self.current_project
+
+    def list_changes(self) -> list[dict[str, Any]]:
+        if self.current_project is None:
+            return []
+        return self.api.list_changes(self.current_project["project_id"])
+
+    def undo_change(
+        self, change_version: int, expected_version: int | None = None
+    ) -> dict[str, Any]:
+        if self.current_project is None:
+            raise RuntimeError("No configuration project is selected")
+        version = (
+            self.current_project["version"] if expected_version is None else expected_version
+        )
+        self.current_project = self.api.undo_change(
+            self.current_project["project_id"], change_version, version
+        )
+        self.reload_bom()
         self.refresh_projects()
         return self.current_project

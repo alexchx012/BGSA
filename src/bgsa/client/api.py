@@ -1,13 +1,15 @@
 from typing import Any
+from uuid import uuid4
 
 import httpx
 
 
 class ApiError(RuntimeError):
-    def __init__(self, status_code: int, code: str):
+    def __init__(self, status_code: int, code: str, detail: dict[str, Any] | None = None):
         super().__init__(code)
         self.status_code = status_code
         self.code = code
+        self.detail = detail or {}
 
 
 class BgsaApiClient:
@@ -41,54 +43,124 @@ class BgsaApiClient:
         return self._request("GET", f"/projects/{project_id}")
 
     def update_project(
-        self, project_id: str, name: str, content: dict[str, Any]
+        self,
+        project_id: str,
+        expected_version: int,
+        changes: dict[str, Any],
+        operation_ids: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
         return self._request(
             "PATCH",
             f"/projects/{project_id}",
-            {"name": name, "content": content},
+            {"expected_version": expected_version, **changes},
+            operation_ids,
         )
 
     def get_bom(self, project_id: str) -> dict[str, Any]:
         return self._request("GET", f"/projects/{project_id}/bom")
 
-    def update_bom(self, project_id: str, production_set_count: int) -> dict[str, Any]:
+    def update_bom(
+        self,
+        project_id: str,
+        production_set_count: int,
+        expected_version: int,
+        operation_ids: tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
         return self._request(
             "PATCH",
             f"/projects/{project_id}/bom",
-            {"production_set_count": production_set_count},
+            {
+                "expected_version": expected_version,
+                "production_set_count": production_set_count,
+            },
+            operation_ids,
         )
 
-    def create_component(self, project_id: str, component: dict[str, Any]) -> dict[str, Any]:
-        return self._request("POST", f"/projects/{project_id}/components", component)
+    def create_component(
+        self,
+        project_id: str,
+        component: dict[str, Any],
+        expected_version: int,
+        operation_ids: tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
+        payload = {"expected_version": expected_version, **component}
+        return self._request(
+            "POST", f"/projects/{project_id}/components", payload, operation_ids
+        )
 
     def update_component(
-        self, project_id: str, entry_id: str, component: dict[str, Any]
+        self,
+        project_id: str,
+        entry_id: str,
+        component: dict[str, Any],
+        expected_version: int,
+        operation_ids: tuple[str, str] | None = None,
     ) -> dict[str, Any]:
+        payload = {"expected_version": expected_version, **component}
         return self._request(
-            "PATCH", f"/projects/{project_id}/components/{entry_id}", component
+            "PATCH",
+            f"/projects/{project_id}/components/{entry_id}",
+            payload,
+            operation_ids,
         )
 
-    def remove_component(self, project_id: str, entry_id: str) -> None:
-        self._request("DELETE", f"/projects/{project_id}/components/{entry_id}")
+    def remove_component(
+        self,
+        project_id: str,
+        entry_id: str,
+        expected_version: int,
+        operation_ids: tuple[str, str] | None = None,
+    ) -> None:
+        self._request(
+            "DELETE",
+            f"/projects/{project_id}/components/{entry_id}?expected_version={expected_version}",
+            operation_ids=operation_ids,
+        )
+
+    def list_changes(self, project_id: str) -> list[dict[str, Any]]:
+        return self._request("GET", f"/projects/{project_id}/changes")
+
+    def undo_change(
+        self,
+        project_id: str,
+        change_version: int,
+        expected_version: int,
+        operation_ids: tuple[str, str] | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/projects/{project_id}/changes/{change_version}/undo",
+            {"expected_version": expected_version},
+            operation_ids,
+        )
 
     def close(self) -> None:
         if self._owns_transport:
             self._transport.close()
 
     def _request(
-        self, method: str, path: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        operation_ids: tuple[str, str] | None = None,
     ) -> Any:
         headers = {}
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"
+        if method in {"POST", "PATCH", "PUT", "DELETE"}:
+            operation_id, step_id = operation_ids or (str(uuid4()), str(uuid4()))
+            headers["X-Operation-Id"] = operation_id
+            headers["Idempotency-Key"] = step_id
         response = self._transport.request(method, path, json=payload, headers=headers)
         if response.is_error:
             try:
-                code = response.json()["detail"]["code"]
+                detail = response.json()["detail"]
+                code = detail["code"]
             except (KeyError, TypeError, ValueError):
+                detail = {}
                 code = "request_failed"
-            raise ApiError(response.status_code, code)
+            raise ApiError(response.status_code, code, detail)
         if response.status_code == 204:
             return None
         return response.json()

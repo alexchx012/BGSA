@@ -3,6 +3,14 @@ from fastapi.testclient import TestClient
 from bgsa.server.app import create_app
 
 
+def mutation_headers(auth_headers: dict, operation: str) -> dict:
+    return {
+        **auth_headers,
+        "X-Operation-Id": f"operation-{operation}",
+        "Idempotency-Key": f"step-{operation}",
+    }
+
+
 def test_trial_subject_can_create_only_one_project(tmp_path):
     app = create_app(f"sqlite:///{tmp_path / 'trial.db'}")
 
@@ -47,8 +55,11 @@ def test_projects_reopen_from_server_after_client_restart(tmp_path):
         ).json()
         first_client.patch(
             f"/projects/{created['project_id']}",
-            headers=headers,
-            json={"content": {"brief": "Four players explore an archipelago"}},
+            headers=mutation_headers(headers, "recovery-edit"),
+            json={
+                "expected_version": created["version"],
+                "content": {"brief": "Four players explore an archipelago"},
+            },
         )
 
     restarted_app = create_app(database_url)

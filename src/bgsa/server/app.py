@@ -1,6 +1,8 @@
 import hashlib
+import json
 import os
 import secrets
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -9,7 +11,8 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -22,7 +25,9 @@ from bgsa.server.database import (
     AccessKey,
     AdminAccount,
     AdminSession,
+    ConfigurationChange,
     CustomerSession,
+    OperationReceipt,
     Project,
     Subject,
     SubjectAccess,
@@ -71,8 +76,13 @@ class ProjectCreate(BaseModel):
 class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    expected_version: int = Field(ge=1)
     name: str | None = Field(default=None, min_length=1, max_length=160)
     content: dict[str, Any] | None = None
+
+
+class UndoRequest(BaseModel):
+    expected_version: int = Field(ge=1)
 
 
 class ProjectSummary(BaseModel):
@@ -80,6 +90,7 @@ class ProjectSummary(BaseModel):
     name: str
     created_at: str
     updated_at: str
+    version: int
 
 
 class ProjectView(ProjectSummary):
@@ -423,6 +434,7 @@ def create_app(
             content=payload.content,
             created_at=now,
             updated_at=now,
+            version=1,
         )
         if not project.name:
             session.rollback()
@@ -461,22 +473,26 @@ def create_app(
         payload: ProjectUpdate,
         subject: Subject = Depends(current_subject),
         session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
-        changes = payload.model_dump(exclude_unset=True)
+        changes = payload.model_dump(exclude_unset=True, exclude={"expected_version"})
         if not changes:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail={"code": "project_update_required"},
             )
         project = owned_project(session, subject.id, project_id)
+        new_name = project.name
+        new_content = deepcopy(project.content) if isinstance(project.content, dict) else {}
         if "name" in changes:
-            name = changes["name"].strip()
+            name = changes["name"].strip() if isinstance(changes["name"], str) else ""
             if not name:
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail={"code": "project_name_required"},
                 )
-            project.name = name
+            new_name = name
         if "content" in changes:
             if changes["content"] is None:
                 raise HTTPException(
@@ -493,14 +509,33 @@ def create_app(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail={"code": "bom_requires_component_endpoint"},
                 )
-            content = dict(changes["content"])
-            if "bom" in existing_content:
-                content["bom"] = existing_content["bom"]
-            project.content = content
-        project.updated_at = utc_now()
-        session.commit()
-        session.refresh(project)
-        return project_view(project)
+            new_content = merge_content(new_content, changes["content"])
+
+        request_hash = request_fingerprint(
+            "PATCH", f"/projects/{project_id}", payload.expected_version, payload.model_dump()
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=payload.expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=new_name,
+            new_content=new_content,
+            response_factory=lambda _version: project_view(project).model_dump(),
+        )
+        return JSONResponse(content=response, status_code=response_status)
 
     @app.get("/projects/{project_id}/bom")
     def read_bom(
@@ -509,7 +544,7 @@ def create_app(
         session: Session = Depends(session_dependency),
     ):
         project = owned_project(session, subject.id, project_id)
-        return project_bom(project)
+        return {**project_bom(project), "project_version": project.version}
 
     @app.patch("/projects/{project_id}/bom")
     def update_bom(
@@ -517,16 +552,46 @@ def create_app(
         payload: ProductionSetUpdate,
         subject: Subject = Depends(current_subject),
         session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
         project = owned_project(session, subject.id, project_id)
         bom = project_bom(project)
         bom["production_set_count"] = payload.production_set_count
         for item in bom["items"]:
             item["total_quantity"] = payload.production_set_count * item["quantity_per_set"]
-        save_project_bom(project, bom)
-        session.commit()
-        session.refresh(project)
-        return project_bom(project)
+        new_content = content_with_bom(project.content, bom)
+        request_hash = request_fingerprint(
+            "PATCH",
+            f"/projects/{project_id}/bom",
+            payload.expected_version,
+            payload.model_dump(),
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=payload.expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=project.name,
+            new_content=new_content,
+            response_factory=lambda version: {
+                **project_bom(project),
+                "project_version": version,
+            },
+        )
+        return JSONResponse(content=response, status_code=response_status)
 
     @app.post("/projects/{project_id}/components", status_code=status.HTTP_201_CREATED)
     def create_component(
@@ -534,8 +599,26 @@ def create_app(
         payload: ComponentInput,
         subject: Subject = Depends(current_subject),
         session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
         project = owned_project(session, subject.id, project_id)
+        request_hash = request_fingerprint(
+            "POST",
+            f"/projects/{project_id}/components",
+            payload.expected_version,
+            payload.model_dump(),
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
         bom = project_bom(project)
         try:
             item = normalized_component(payload, bom["production_set_count"])
@@ -546,10 +629,20 @@ def create_app(
             ) from error
         item["entry_id"] = str(uuid4())
         bom["items"].append(item)
-        save_project_bom(project, bom)
-        session.commit()
-        session.refresh(project)
-        return item
+        new_content = content_with_bom(project.content, bom)
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=payload.expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=project.name,
+            new_content=new_content,
+            response_status=status.HTTP_201_CREATED,
+            response_factory=lambda _version: item,
+        )
+        return JSONResponse(content=response, status_code=response_status)
 
     @app.patch("/projects/{project_id}/components/{entry_id}")
     def update_component(
@@ -558,12 +651,32 @@ def create_app(
         payload: ComponentPatch,
         subject: Subject = Depends(current_subject),
         session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
         project = owned_project(session, subject.id, project_id)
+        request_hash = request_fingerprint(
+            "PATCH",
+            f"/projects/{project_id}/components/{entry_id}",
+            payload.expected_version,
+            payload.model_dump(exclude_unset=True),
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
         bom = project_bom(project)
         for index, item in enumerate(bom["items"]):
             if item["entry_id"] == entry_id:
-                changes = payload.model_dump(exclude_unset=True)
+                changes = payload.model_dump(
+                    exclude_unset=True, exclude={"expected_version"}
+                )
                 if not changes or any(value is None for value in changes.values()):
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -579,10 +692,19 @@ def create_app(
                         detail={"code": "invalid_component_specification"},
                     ) from error
                 bom["items"][index] = updated
-                save_project_bom(project, bom)
-                session.commit()
-                session.refresh(project)
-                return updated
+                new_content = content_with_bom(project.content, bom)
+                response, response_status = commit_project_change(
+                    session,
+                    project=project,
+                    expected_version=payload.expected_version,
+                    operation_id=operation_id,
+                    step_id=step_id,
+                    request_hash=request_hash,
+                    new_name=project.name,
+                    new_content=new_content,
+                    response_factory=lambda _version: updated,
+                )
+                return JSONResponse(content=response, status_code=response_status)
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={"code": "component_not_found"},
@@ -595,10 +717,29 @@ def create_app(
     def remove_component(
         project_id: str,
         entry_id: str,
+        expected_version: int = Query(ge=1),
         subject: Subject = Depends(current_subject),
         session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
         project = owned_project(session, subject.id, project_id)
+        request_hash = request_fingerprint(
+            "DELETE",
+            f"/projects/{project_id}/components/{entry_id}",
+            expected_version,
+            {},
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
         bom = project_bom(project)
         remaining_items = [item for item in bom["items"] if item["entry_id"] != entry_id]
         if len(remaining_items) == len(bom["items"]):
@@ -607,9 +748,148 @@ def create_app(
                 detail={"code": "component_not_found"},
             )
         bom["items"] = remaining_items
-        save_project_bom(project, bom)
-        session.commit()
-        return None
+        new_content = content_with_bom(project.content, bom)
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=project.name,
+            new_content=new_content,
+            response_factory=lambda _version: None,
+            response_status=status.HTTP_204_NO_CONTENT,
+        )
+        if response_status == status.HTTP_204_NO_CONTENT:
+            return Response(status_code=status.HTTP_204_NO_CONTENT)
+        return JSONResponse(content=response, status_code=response_status)
+
+    @app.get("/projects/{project_id}/changes")
+    def list_project_changes(
+        project_id: str,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        records = session.scalars(
+            select(ConfigurationChange)
+            .where(ConfigurationChange.project_id == project.id)
+            .order_by(ConfigurationChange.version.desc())
+        )
+        return [
+            {
+                "change_id": record.id,
+                "version": record.version,
+                "operation_id": record.operation_id,
+                "step_id": record.step_id,
+                "changes": record.changes,
+                "undo_of": record.undo_of,
+                "created_at": record.created_at.isoformat(),
+            }
+            for record in records
+        ]
+
+    @app.post("/projects/{project_id}/changes/{change_version}/undo")
+    def undo_project_change(
+        project_id: str,
+        change_version: int,
+        payload: UndoRequest,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+        operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
+        step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        request_hash = request_fingerprint(
+            "POST",
+            f"/projects/{project_id}/changes/{change_version}/undo",
+            payload.expected_version,
+            payload.model_dump(),
+        )
+        replay = replay_operation_receipt(
+            session,
+            subject_id=subject.id,
+            project_id=project_id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+        )
+        if replay is not None:
+            return replay
+        original = session.scalar(
+            select(ConfigurationChange).where(
+                ConfigurationChange.project_id == project.id,
+                ConfigurationChange.version == change_version,
+            )
+        )
+        if original is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "change_not_found"},
+            )
+
+        new_snapshot = {
+            "name": project.name,
+            "content": deepcopy(project.content) if isinstance(project.content, dict) else {},
+        }
+        later_records = session.scalars(
+            select(ConfigurationChange).where(
+                ConfigurationChange.project_id == project.id,
+                ConfigurationChange.version > change_version,
+            )
+        )
+        later_paths = [
+            change["path"]
+            for record in later_records
+            for change in record.changes
+        ]
+        conflict_fields = []
+        current_values = {}
+        for change in original.changes:
+            path = change["path"]
+            current_value, current_exists = value_at_path(new_snapshot, path)
+            if (
+                not any(paths_overlap(path, later_path) for later_path in later_paths)
+                and current_exists == change["after_exists"]
+                and current_value == change["after"]
+            ):
+                set_value_at_path(
+                    new_snapshot,
+                    path,
+                    change["before"],
+                    change["before_exists"],
+                    change.get("before_index"),
+                )
+                continue
+            conflict_fields.append(path)
+            current_values[path] = current_value if current_exists else None
+        if conflict_fields:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "project_version_conflict",
+                    "expected_version": payload.expected_version,
+                    "current_version": project.version,
+                    "current_values": current_values,
+                    "conflict_fields": sorted(set(conflict_fields)),
+                },
+            )
+
+        response, response_status = commit_project_change(
+            session,
+            project=project,
+            expected_version=payload.expected_version,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            new_name=new_snapshot["name"],
+            new_content=new_snapshot["content"],
+            response_factory=lambda _version: project_view(project).model_dump(),
+            undo_of=change_version,
+        )
+        return JSONResponse(content=response, status_code=response_status)
+
     @app.post("/admin/auth/session", response_model=AdminLoginResult)
     def start_admin_session(payload: AdminLogin, session: Session = Depends(session_dependency)):
         admin = session.scalar(
@@ -944,6 +1224,7 @@ def project_summary(project: Project) -> ProjectSummary:
         name=project.name,
         created_at=project.created_at.isoformat(),
         updated_at=project.updated_at.isoformat(),
+        version=project.version,
     )
 
 
@@ -964,18 +1245,347 @@ def project_bom(project: Project) -> dict:
     return {"production_set_count": production_set_count, "items": items}
 
 
-def save_project_bom(project: Project, bom: dict) -> None:
-    content = dict(project.content) if isinstance(project.content, dict) else {}
+def content_with_bom(content: dict | None, bom: dict) -> dict:
+    updated_content = deepcopy(content) if isinstance(content, dict) else {}
     items = [
         {key: value for key, value in item.items() if key != "total_quantity"}
         for item in bom["items"]
     ]
-    content["bom"] = {
+    updated_content["bom"] = {
         "production_set_count": bom["production_set_count"],
         "items": items,
     }
-    project.content = content
-    project.updated_at = utc_now()
+    return updated_content
+
+
+def merge_content(existing: dict, patch: dict) -> dict:
+    merged = deepcopy(existing)
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = merge_content(merged[key], value)
+        else:
+            merged[key] = deepcopy(value)
+    return merged
+
+
+def request_fingerprint(
+    method: str, path: str, expected_version: int, payload: Any
+) -> str:
+    request = {
+        "method": method,
+        "path": path,
+        "expected_version": expected_version,
+        "payload": payload,
+    }
+    serialized = json.dumps(request, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
+
+
+def replay_operation_receipt(
+    session: Session,
+    *,
+    subject_id: str,
+    project_id: str,
+    operation_id: str,
+    step_id: str,
+    request_hash: str,
+) -> Response | None:
+    receipt = session.scalar(
+        select(OperationReceipt).where(
+            OperationReceipt.subject_id == subject_id,
+            OperationReceipt.operation_id == operation_id,
+            OperationReceipt.step_id == step_id,
+        )
+    )
+    if receipt is None:
+        return None
+    if receipt.request_hash != request_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "idempotency_conflict"},
+        )
+    if receipt.project_id is not None and receipt.project_id != project_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "idempotency_conflict"},
+        )
+    if receipt.status_code == status.HTTP_204_NO_CONTENT:
+        return Response(status_code=receipt.status_code)
+    return JSONResponse(content=receipt.response, status_code=receipt.status_code)
+
+
+def commit_project_change(
+    session: Session,
+    *,
+    project: Project,
+    expected_version: int,
+    operation_id: str,
+    step_id: str,
+    request_hash: str,
+    new_name: str,
+    new_content: dict,
+    response_factory: Callable[[int], Any],
+    response_status: int = status.HTTP_200_OK,
+    undo_of: int | None = None,
+    extra_write: Callable[[Session, int], None] | None = None,
+) -> tuple[Any, int]:
+    new_snapshot = {"name": new_name, "content": deepcopy(new_content)}
+    previous_snapshot = {
+        "name": project.name,
+        "content": deepcopy(project.content) if isinstance(project.content, dict) else {},
+    }
+    changes = diff_project_values(previous_snapshot, new_snapshot)
+    if expected_version != project.version:
+        raise build_version_conflict(session, project, expected_version, new_snapshot)
+
+    write_project = bool(changes) or extra_write is not None
+    next_version = project.version + 1 if write_project else project.version
+    next_updated_at = utc_now() if write_project else project.updated_at
+    if write_project:
+        result = session.execute(
+            update(Project)
+            .where(Project.id == project.id, Project.version == project.version)
+            .values(
+                name=new_name,
+                content=new_content,
+                version=next_version,
+                updated_at=next_updated_at,
+            ),
+            execution_options={"synchronize_session": False},
+        )
+        if result.rowcount != 1:
+            session.rollback()
+            session.expire_all()
+            receipt = session.scalar(
+                select(OperationReceipt).where(
+                    OperationReceipt.subject_id == project.subject_id,
+                    OperationReceipt.operation_id == operation_id,
+                    OperationReceipt.step_id == step_id,
+                )
+            )
+            if receipt is not None:
+                if receipt.request_hash != request_hash:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"code": "idempotency_conflict"},
+                    )
+                return receipt.response, receipt.status_code
+            current_project = session.get(Project, project.id)
+            if current_project is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail={"code": "project_not_found"},
+                )
+            raise build_version_conflict(
+                session, current_project, expected_version, new_snapshot
+            )
+
+    project.name = new_name
+    project.content = new_content
+    project.version = next_version
+    project.updated_at = next_updated_at
+    if extra_write is not None:
+        extra_write(session, next_version)
+    response_payload = response_factory(next_version)
+    if write_project:
+        session.add(
+            ConfigurationChange(
+                id=str(uuid4()),
+                project_id=project.id,
+                version=next_version,
+                operation_id=operation_id,
+                step_id=step_id,
+                changes=changes,
+                undo_of=undo_of,
+                created_at=next_updated_at,
+            )
+        )
+    session.add(
+        OperationReceipt(
+            id=str(uuid4()),
+            subject_id=project.subject_id,
+            project_id=project.id,
+            operation_id=operation_id,
+            step_id=step_id,
+            request_hash=request_hash,
+            status_code=response_status,
+            response=response_payload,
+            created_at=next_updated_at,
+        )
+    )
+    session.commit()
+    session.refresh(project)
+    return response_payload, response_status
+
+
+def build_version_conflict(
+    session: Session,
+    project: Project,
+    expected_version: int,
+    proposed_snapshot: dict,
+) -> HTTPException:
+    current_snapshot = {
+        "name": project.name,
+        "content": project.content if isinstance(project.content, dict) else {},
+    }
+    requested_changes = diff_project_values(current_snapshot, proposed_snapshot)
+    requested_paths = [change["path"] for change in requested_changes]
+    later_records = session.scalars(
+        select(ConfigurationChange).where(
+            ConfigurationChange.project_id == project.id,
+            ConfigurationChange.version > expected_version,
+        )
+    )
+    later_paths = [
+        change["path"]
+        for record in later_records
+        for change in record.changes
+    ]
+    conflicts = sorted(
+        path
+        for path in requested_paths
+        if any(paths_overlap(path, later_path) for later_path in later_paths)
+    )
+    if expected_version > project.version:
+        conflicts = sorted(set(requested_paths))
+    current_values = {}
+    for path in requested_paths:
+        value, exists = value_at_path(current_snapshot, path)
+        current_values[path] = value if exists else None
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "code": "project_version_conflict",
+            "expected_version": expected_version,
+            "current_version": project.version,
+            "current_values": current_values,
+            "conflict_fields": conflicts,
+        },
+    )
+
+
+def diff_project_values(before: Any, after: Any, path: str = "") -> list[dict]:
+    if isinstance(before, dict) and isinstance(after, dict):
+        changes = []
+        for key in sorted(set(before) | set(after)):
+            child_path = f"{path}/{escape_path_part(str(key))}"
+            before_exists = key in before
+            after_exists = key in after
+            if not before_exists or not after_exists:
+                changes.append(
+                    {
+                        "path": child_path,
+                        "before": before.get(key),
+                        "after": after.get(key),
+                        "before_exists": before_exists,
+                        "after_exists": after_exists,
+                    }
+                )
+            else:
+                changes.extend(diff_project_values(before[key], after[key], child_path))
+        return changes
+    if isinstance(before, list) and isinstance(after, list) and path.endswith("/items"):
+        before_items = {item["entry_id"]: item for item in before if isinstance(item, dict)}
+        after_items = {item["entry_id"]: item for item in after if isinstance(item, dict)}
+        if len(before_items) == len(before) and len(after_items) == len(after):
+            changes = []
+            before_indices = {item["entry_id"]: index for index, item in enumerate(before)}
+            after_indices = {item["entry_id"]: index for index, item in enumerate(after)}
+            for entry_id in sorted(set(before_items) | set(after_items)):
+                item_path = f"{path}/{escape_path_part(entry_id)}"
+                before_exists = entry_id in before_items
+                after_exists = entry_id in after_items
+                if not before_exists or not after_exists:
+                    changes.append(
+                        {
+                            "path": item_path,
+                            "before": before_items.get(entry_id),
+                            "after": after_items.get(entry_id),
+                            "before_exists": before_exists,
+                            "after_exists": after_exists,
+                            "before_index": before_indices.get(entry_id),
+                            "after_index": after_indices.get(entry_id),
+                        }
+                    )
+                else:
+                    changes.extend(
+                        diff_project_values(before_items[entry_id], after_items[entry_id], item_path)
+                    )
+            return changes
+    if before != after:
+        return [
+            {
+                "path": path or "/",
+                "before": before,
+                "after": after,
+                "before_exists": True,
+                "after_exists": True,
+            }
+        ]
+    return []
+
+
+def paths_overlap(first: str, second: str) -> bool:
+    return (
+        first == second
+        or first.startswith(f"{second}/")
+        or second.startswith(f"{first}/")
+    )
+
+
+def value_at_path(snapshot: Any, path: str) -> tuple[Any, bool]:
+    value = snapshot
+    for part in (unescape_path_part(part) for part in path.strip("/").split("/")):
+        if isinstance(value, list):
+            value = next(
+                (item for item in value if isinstance(item, dict) and item.get("entry_id") == part),
+                None,
+            )
+        elif isinstance(value, dict) and part in value:
+            value = value[part]
+        else:
+            return None, False
+        if value is None:
+            return None, False
+    return value, True
+
+
+def set_value_at_path(
+    snapshot: dict, path: str, value: Any, exists: bool, list_index: int | None = None
+) -> None:
+    parts = [unescape_path_part(part) for part in path.strip("/").split("/")]
+    parent = snapshot
+    for part in parts[:-1]:
+        if isinstance(parent, list):
+            parent = next(item for item in parent if item["entry_id"] == part)
+        else:
+            parent = parent[part]
+    key = parts[-1]
+    if isinstance(parent, list):
+        found_index = next(
+            (index for index, item in enumerate(parent) if item.get("entry_id") == key),
+            None,
+        )
+        if exists:
+            if found_index is None:
+                insert_at = len(parent) if list_index is None else min(list_index, len(parent))
+                parent.insert(insert_at, deepcopy(value))
+            else:
+                parent[found_index] = deepcopy(value)
+        elif found_index is not None:
+            parent.pop(found_index)
+    elif exists:
+        parent[key] = deepcopy(value)
+    else:
+        parent.pop(key, None)
+
+
+def escape_path_part(value: str) -> str:
+    return value.replace("~", "~0").replace("/", "~1")
+
+
+def unescape_path_part(value: str) -> str:
+    return value.replace("~1", "/").replace("~0", "~")
 
 
 app = create_app()
