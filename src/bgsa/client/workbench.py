@@ -16,17 +16,26 @@ class ProjectWorkspace:
         self.projects: list[dict[str, Any]] = []
         self.current_project: dict[str, Any] | None = None
 
-    def open(self, nickname: str | None = None) -> None:
+    def open(self, nickname: str | None = None, access_key: str | None = None) -> None:
         token = self.credentials.load()
         if token is None:
-            if nickname is None:
+            if nickname is None and access_key is None:
                 raise SubjectCredentialRequired
-            started = self.api.start_session(nickname)
+            started = self.api.start_session(nickname, access_key)
             self.credentials.save(started["access_token"])
         else:
             self.api.access_token = token
 
         self.subject = self.api.get_subject()
+        self.refresh_projects()
+        if self.projects:
+            self.select_project(self.projects[0]["project_id"])
+
+    def authorize_with_key(self, access_key: str) -> None:
+        started = self.api.start_session(access_key=access_key)
+        self.credentials.save(started["access_token"])
+        self.subject = self.api.get_subject()
+        self.current_project = None
         self.refresh_projects()
         if self.projects:
             self.select_project(self.projects[0]["project_id"])

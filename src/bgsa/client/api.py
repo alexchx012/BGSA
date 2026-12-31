@@ -16,8 +16,15 @@ class BgsaApiClient:
         self._transport = transport or httpx.Client(base_url=base_url.rstrip("/"), timeout=15)
         self._owns_transport = transport is None
 
-    def start_session(self, nickname: str) -> dict[str, Any]:
-        session = self._request("POST", "/auth/session", {"nickname": nickname})
+    def start_session(
+        self, nickname: str | None = None, access_key: str | None = None
+    ) -> dict[str, Any]:
+        payload = {}
+        if nickname is not None:
+            payload["nickname"] = nickname
+        if access_key is not None:
+            payload["access_key"] = access_key
+        session = self._request("POST", "/auth/session", payload)
         self.access_token = session["access_token"]
         return session
 
