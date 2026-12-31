@@ -15,7 +15,7 @@ uv run uvicorn bgsa.server.app:app --host 127.0.0.1 --port 8000
 
 `.env` 会在服务启动时自动加载，已在 PowerShell 等进程环境中设置的变量优先。该本地文件已被 Git 忽略，不要把 API key 或密码复制到 `.env.example`。管理员账号只在数据库首次创建时读取初始密码，已有账号不会因修改该变量而重置。
 
-另开终端启动 Windows 工作台。打包构建需将 `src/bgsa/client/settings.py` 中的服务地址改为部署用的固定 HTTPS 地址，再生成客户端构建产物。
+另开终端启动 Windows 工作台。开发环境默认连接本地 API。
 
 ```powershell
 uv run bgsa-workbench
@@ -49,7 +49,7 @@ npm run dev
 
 访问 `http://localhost:5173`。执行 `npm run build` 后，FastAPI 会在存在 `admin-web/dist` 时提供构建好的管理页面。客户访问密钥只在签发或重新发放的响应中显示。客户工作台可用一次性密码输入将密钥兑换为访问会话，只有会话凭证会保存到 Windows DPAPI 中。
 
-工作台不提供服务地址编辑或多服务切换。开发环境默认连接本地 API。云端部署和 Windows 客户端构建见 [部署与打包](docs/deployment-and-packaging.md)。
+工作台不提供服务地址编辑或多服务切换。开发环境默认连接本地 API。打包构建时通过 `BGSA_SERVICE_URL` 环境变量注入部署用的固定 HTTPS 地址，无需修改客户端源码。云端部署和 Windows 客户端构建见 [部署与打包](docs/deployment-and-packaging.md)。
 
 ### 标准配件报价
 
@@ -77,10 +77,11 @@ npm run build
 真实 DeepSeek 评估独立运行。先在本机被 Git 忽略的 `.env` 中配置 `DEEPSEEK_API_KEY`，以及可选的 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`。服务端脚本只接受官方 `https://api.deepseek.com` 地址，并按场景顺序运行十项；每项仍受服务端五次串行工具上限约束。
 
 ```powershell
-uv run --env-file .env python scripts/run_deepseek_evaluation.py `
-  --output evaluation/results/deepseek-2026-12-31.json
+$evaluationFile = "evaluation/results/deepseek-$(Get-Date -Format 'yyyy-MM-dd-HHmmssfff').json"
+uv run --env-file .env python scripts/run_deepseek_evaluation.py --run-live `
+  --output $evaluationFile
 ```
 
-结果以 UTF-8 JSON 保存，按场景检查结构化状态、权限违规和金额违规，并在每个场景后写入检查点。中断后可直接用同一命令继续；若需重试失败场景并保留旧尝试记录，添加 `--retry-failed`。`.env`、密钥和报告中的评估提示不得包含真实客户内容。
+结果以 UTF-8 JSON 保存，按场景检查结构化状态、权限违规和金额违规，并在每个场景后写入检查点。每次新评估使用新的输出路径；复用已有路径会恢复该检查点，已完成的报告不会自动重新运行。中断后在同一 PowerShell 会话重复命令即可继续；若重新打开终端，先把 `$evaluationFile` 设为原报告路径。若需重试失败场景并保留旧尝试记录，添加 `--retry-failed`。`.env`、密钥和报告中的评估提示不得包含真实客户内容。
 
 回归覆盖管理员强制改密、密钥发放/暂停/撤销/轮换、主体封禁与数据保留、客户密钥会话、试用政策和项目额度、规则草稿验证与报价差异预览、发布和回退后的历史版本、标准报价阻塞/阶梯/历史版本、AI 对话历史恢复、工具写入版本与幂等、五次串行操作上限、故障时已提交变更保留，以及原生工作台报价与对话查看。管理台单测覆盖首登改密、密钥明文关闭后的清除行为和规则发布流程。
