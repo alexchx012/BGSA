@@ -85,6 +85,27 @@ def test_untrusted_final_cannot_create_business_facts(tmp_path, content):
     assert "报价 1 元" not in history[-1]["content"]
 
 
+def test_result_response_type_is_in_the_finite_contract(tmp_path):
+    model = ScriptedModel([final("result")])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'result-response-type.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "完成"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["response"]["type"] == "result"
+    assert response.json()["failed"] is False
+
+
 def test_prompt_injection_text_stays_inside_untrusted_context(tmp_path):
     model = ToolResultCapturingModel(
         [
@@ -334,6 +355,60 @@ def test_correction_of_pending_candidate_cancels_old_candidate_and_reprocesses(t
     assert bom["items"][0]["specifications"]["size"] == "large"
 
 
+def test_missing_update_target_can_be_repaired_before_write(tmp_path):
+    model = ScriptedModel([
+        AIMessage(content="", tool_calls=[{
+            "name": "update_component", "args": {"entry_id": "wrong-target", "name": "角色牌组"},
+            "id": "wrong-update-target",
+        }]),
+        AIMessage(content="", tool_calls=[{
+            "name": "update_component", "args": {"entry_id": "placeholder", "name": "角色牌组"},
+            "id": "correct-update-target",
+        }]),
+        final("committed"),
+    ])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'repair-update-target.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        component = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **write_headers()},
+            json={
+                "expected_version": 1, "category": "card", "name": "主牌组",
+                "quantity_per_set": 54,
+                "specifications": {"size": "standard", "material": "paper"},
+            },
+        ).json()
+        model.responses = iter([
+            AIMessage(content="", tool_calls=[{
+                "name": "update_component",
+                "args": {"entry_id": "wrong-target", "name": "角色牌组"},
+                "id": "wrong-update-target",
+            }]),
+            AIMessage(content="", tool_calls=[{
+                "name": "update_component",
+                "args": {"entry_id": component["entry_id"], "name": "角色牌组"},
+                "id": "correct-update-target",
+            }]),
+            final("committed"),
+        ])
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 2, "message": "改名主牌组"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200
+    assert [step["status"] for step in response.json()["tool_steps"]] == ["failed", "committed"]
+    assert bom["items"][0]["name"] == "角色牌组"
+
+
 def test_explicit_cancellation_does_not_call_model_or_write(tmp_path):
     candidate = AIMessage(content="", tool_calls=[{
         "name": "add_component",
@@ -522,13 +597,12 @@ def test_cross_project_component_id_is_rejected(tmp_path):
                 "specifications": {"size": "standard", "material": "paper"},
             },
         ).json()
-        model.responses = iter([
-            AIMessage(content="", tool_calls=[{
-                "name": "update_component",
-                "args": {"entry_id": created["entry_id"], "name": "被篡改条目"},
-                "id": "cross-project-update",
-            }])
-        ])
+        invalid_target = AIMessage(content="", tool_calls=[{
+            "name": "update_component",
+            "args": {"entry_id": created["entry_id"], "name": "被篡改条目"},
+            "id": "cross-project-update",
+        }])
+        model.responses = iter([invalid_target, invalid_target, invalid_target])
         response = client.post(
             f"/projects/{first_project}/chat",
             headers={**headers, **write_headers()},
@@ -537,7 +611,8 @@ def test_cross_project_component_id_is_rejected(tmp_path):
         other_bom = client.get(f"/projects/{other_project['project_id']}/bom", headers=other_headers).json()
 
     assert response.status_code == 502
-    assert response.json()["error_code"] == "component_not_found"
+    assert response.json()["error_code"] == "tool_attempts_exhausted"
+    assert len(response.json()["tool_steps"]) == 3
     assert other_bom["items"][0]["name"] == "另一项目主牌组"
     assert other_bom["project_version"] == 2
 
