@@ -18,6 +18,7 @@ class ProjectWorkspace:
         self.current_project: dict[str, Any] | None = None
         self.bom: dict[str, Any] = {"production_set_count": 1, "items": []}
         self.quote_state: dict[str, Any] = {
+            "current_rule_version": "simulated-v1",
             "current_quote": None,
             "history": [],
             "blocking_fields": [],
@@ -74,6 +75,7 @@ class ProjectWorkspace:
         if self.current_project is None:
             self.bom = {"production_set_count": 1, "items": []}
             self.quote_state = {
+                "current_rule_version": "simulated-v1",
                 "current_quote": None,
                 "history": [],
                 "blocking_fields": [],
@@ -91,6 +93,7 @@ class ProjectWorkspace:
     def reload_quotes(self) -> dict[str, Any]:
         if self.current_project is None:
             self.quote_state = {
+                "current_rule_version": "simulated-v1",
                 "current_quote": None,
                 "history": [],
                 "blocking_fields": [],

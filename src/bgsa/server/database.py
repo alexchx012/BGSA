@@ -89,6 +89,36 @@ class Quote(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class QuoteRuleVersion(Base):
+    __tablename__ = "quote_rule_versions"
+
+    version: Mapped[str] = mapped_column(String(80), primary_key=True)
+    rules: Mapped[dict] = mapped_column(JSON)
+    published_by: Mapped[str | None] = mapped_column(
+        ForeignKey("admin_accounts.id"), nullable=True
+    )
+    published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    source_version: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+
+class QuoteRuleState(Base):
+    __tablename__ = "quote_rule_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    current_version: Mapped[str] = mapped_column(ForeignKey("quote_rule_versions.version"))
+
+
+class QuoteRuleDraft(Base):
+    __tablename__ = "quote_rule_drafts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    rules: Mapped[dict] = mapped_column(JSON)
+    based_on_version: Mapped[str] = mapped_column(String(80))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    preview_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    previewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class SubjectAccess(Base):
     __tablename__ = "subject_access"
 

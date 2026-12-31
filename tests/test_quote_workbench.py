@@ -28,6 +28,7 @@ def test_customer_can_preview_confirm_and_view_quote_history():
     assert window.quote_history_table.rowCount() == 1
     assert window.quote_history_table.item(0, 2).text() == "¥1,234.56"
     assert window.quote_history_table.item(0, 4).text() == "当前报价"
+    assert "当前报价规则版本：simulated-v1" in window.quote_rule_version_label.text()
     assert window.quote_detail_table.rowCount() == 1
     assert window.quote_detail_table.item(0, 6).text() == "¥1,234.56"
     assert window.statusBar().currentMessage() == "报价版本已保存到服务端"
@@ -172,6 +173,7 @@ class MemoryQuoteApi:
         history = [] if self.create_request is None else [{**self.quote, "is_current": True}]
         return {
             "project_version": self.project["version"],
+            "current_rule_version": "simulated-v1",
             "current_quote": history[0] if history else None,
             "history": history,
             "blocking_fields": [],

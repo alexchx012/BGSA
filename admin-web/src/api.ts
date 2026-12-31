@@ -16,6 +16,30 @@ export type AdminProject = {
 
 export type TrialPolicy = { enabled: boolean };
 export type AccessKeyIssued = { key_id: string; access_key: string; status: string };
+export type QuoteRuleVersion = {
+  version: string;
+  rules: Record<string, unknown>;
+  published_by: string | null;
+  published_at: string;
+  source_version: string | null;
+};
+export type QuoteRuleState = {
+  current_version: string;
+  current_rules: Record<string, unknown>;
+  draft_rules: Record<string, unknown>;
+  draft_based_on_version: string;
+  versions: QuoteRuleVersion[];
+};
+export type QuoteRulePreview = {
+  current_version: string;
+  example_count: number;
+  previews: Array<{
+    example_index: number;
+    current_quote: { total_fen: number };
+    draft_quote: { total_fen: number };
+    difference_fen: number;
+  }>;
+};
 
 export async function request<T>(path: string, token?: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
