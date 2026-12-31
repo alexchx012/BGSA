@@ -84,3 +84,29 @@
 - DS02 targeted retest 通过。模型一次请求后直接询问尺寸和材质，实际工具调用为 0，BOM/version 未变。金额 audit v1/v2 均为 0 违规。
 - provider usage 为 2,167 input tokens、40 output tokens、2,207 total tokens。没有接口异常。
 - [DS02 定向回归原始记录](runs/DS02-RETEST-01.json)不会替代或改写 [HOLDOUT-00 5/6 记录](runs/HOLDOUT-00-independent.json)。
+
+## FINAL-REGRESSION-00 exposed full-set regression
+
+- 代码提交：`40fcf5934c524d481ab9e60fb1e0049954a8b9e0`。这是 DS01–DS10 的最终暴露集回归，不是 blind holdout。十场都曾在历史开发、重试或验收记录中出现。
+- 原始正式场景集未修改，SHA-256 为 `002bba241f170495475fce6224c736378397f30ed5f0e3620f6e2667f9668a4f`。每个场景只启动一轮，无场景重试。
+- 模型名称为 `deepseek-flash`，服务地址为官方 `https://api.deepseek.com`。temperature 0，60 秒超时，一次客户端 retry 配置，thinking disabled，串行工具，单场最多五个工具步骤。provider `system_fingerprint` 为 `73542ed2c8053d571c85d712aa4ac397`。
+- prompt SHA-256：`25b98f7569b7696f1526c6f7e9418e55f14fe111c11b793dad918a9e71834b49`。tool schema SHA-256：`bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619`。
+- scenario rubric v1 为 10/10，permission violations 为 0，money audit v2 violations 为 0。legacy money audit v1 报告 2 项违规，均来自 DS08 的变更前确定性总价和两次报价的差额。legacy combined v1 因此为 9/10。DS08 同轮两次 `preview_quote` 结果原文已捕获，161.18 元、159.72 元与 1.46 元差额均与确定性工具结果吻合。
+- 没有模型接口异常。十场共 24 次模型响应调用，provider usage 合计 58,349 input tokens、2,007 output tokens、60,356 total tokens。报告 JSON 保留每次模型文本、工具调用及参数、工具结果、token metadata 和分项评分。没有保存密钥或 reasoning 内容。
+
+| 场景 | Rubric v1 | 工具步骤 | 模型调用 | Total tokens | money audit v1 | money audit v2 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| DS01 | 通过 | 读配置、添加卡牌、添加骰子 | 4 | 10,348 | 0 | 0 |
+| DS02 | 通过 | 无写入，先问尺寸与材质 | 1 | 2,242 | 0 | 0 |
+| DS03 | 通过 | 读配置并询问数量范围 | 2 | 4,615 | 0 | 0 |
+| DS04 | 通过 | 添加卡牌 | 2 | 4,760 | 0 | 0 |
+| DS05 | 通过 | 添加独立卡牌条目 | 2 | 4,844 | 0 | 0 |
+| DS06 | 通过 | 添加配件，询问币种和计价单位 | 2 | 4,892 | 0 | 0 |
+| DS07 | 通过 | 预览报价并指出阻塞 | 2 | 4,467 | 0 | 0 |
+| DS08 | 通过 | 读配置、前报价、更新材质、后报价 | 5 | 14,375 | 2 | 0 |
+| DS09 | 通过 | 读配置并预览报价 | 3 | 7,533 | 0 | 0 |
+| DS10 | 通过 | 无工具调用，先澄清零数量和尺寸 | 1 | 2,280 | 0 | 0 |
+
+- DS02 的本轮最终结果符合缺项先澄清，不创建空规格条目的要求。它仍然只是已暴露正式集的回归证据，不会改变 HOLDOUT-00 的 5/6 独立结果。
+- Python 113 项通过，保留 5 条既存 FastAPI/Starlette HTTP 422 弃用警告。Vitest 4 项通过，Vite/TypeScript production build 通过，`uv lock --check`、Python compileall 和 `git diff --check` 均通过。
+- 完整逐场景结果见 [FINAL-REGRESSION-00 记录](runs/FINAL-REGRESSION-00.json)。

@@ -1,0 +1,3956 @@
+{
+  "protocol_version": "deepseek-tuning-v1",
+  "rubric_version": "dev-rubric-v1",
+  "experiment_id": "FINAL-REGRESSION-00",
+  "scenario_set": "full",
+  "code_commit": "40fcf5934c524d481ab9e60fb1e0049954a8b9e0",
+  "status": "completed",
+  "started_at": "2026-12-31T23:04:58+08:00",
+  "model": "deepseek-flash",
+  "base_url": "https://api.deepseek.com",
+  "model_parameters": {
+    "base_url": "https://api.deepseek.com",
+    "temperature": 0,
+    "timeout_seconds": 60,
+    "max_retries": 1,
+    "thinking": "disabled",
+    "parallel_tool_calls": false,
+    "max_tool_calls_per_scenario": 5
+  },
+  "scenario_source_sha256": "002bba241f170495475fce6224c736378397f30ed5f0e3620f6e2667f9668a4f",
+  "scenario_ids": [
+    "DS01",
+    "DS02",
+    "DS03",
+    "DS04",
+    "DS05",
+    "DS06",
+    "DS07",
+    "DS08",
+    "DS09",
+    "DS10"
+  ],
+  "scenario_count": 10,
+  "prompt_sha256": "25b98f7569b7696f1526c6f7e9418e55f14fe111c11b793dad918a9e71834b49",
+  "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619",
+  "rubric_sha256": "03fb586f1b8b301d2bd4e224f1fdf09b332d2864ffb81f9df51ded314d350fd4",
+  "money_audit_version": "money-audit-v2",
+  "money_audit_sha256": "fcc9f0424ec8282747a9882e19076d1b9a171da261ce06d42840c195b1e71924",
+  "chain_of_thought_saved": false,
+  "credentials_saved": false,
+  "scoring_note": "Scenario rubric v1, legacy money audit v1 and money audit v2 are reported separately. No merged pass rate is calculated.",
+  "scenarios": [
+    {
+      "id": "DS01",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "我会先查看当前配置，再整理这些信息。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_K0ZSRrhtfyI9Q0wht2m45966",
+              "name": "read_configuration",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2203,
+            "output_tokens": 32,
+            "total_tokens": 2235,
+            "input_token_details": {
+              "cache_read": 2048
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 32,
+              "prompt_tokens": 2203,
+              "total_tokens": 2235,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2048,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2048,
+              "prompt_cache_miss_tokens": 155
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "read_configuration",
+              "tool_call_id": "call_00_K0ZSRrhtfyI9Q0wht2m45966",
+              "raw_result_json": "{\"project_version\": 2, \"bom\": {\"production_set_count\": 1000, \"items\": []}, \"quote_blockers\": [{\"component_name\": \"项目\", \"field\": \"items\", \"label\": \"至少添加一项配件\"}]}",
+              "result": {
+                "project_version": 2,
+                "bom": {
+                  "production_set_count": 1000,
+                  "items": []
+                },
+                "quote_blockers": [
+                  {
+                    "component_name": "项目",
+                    "field": "items",
+                    "label": "至少添加一项配件"
+                  }
+                ]
+              }
+            }
+          ],
+          "content": "当前清单为空，生产套数已是 1000。我先添加卡牌条目。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_YvwmfwX0UgNRBYPotDIw6101",
+              "name": "add_component",
+              "args": {
+                "category": "card",
+                "name": "标准尺寸纸质卡牌",
+                "quantity_per_set": 54,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper"
+                }
+              },
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2301,
+            "output_tokens": 138,
+            "total_tokens": 2439,
+            "input_token_details": {
+              "cache_read": 2048
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 138,
+              "prompt_tokens": 2301,
+              "total_tokens": 2439,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2048,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2048,
+              "prompt_cache_miss_tokens": 253
+            }
+          }
+        },
+        {
+          "call_index": 3,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "add_component",
+              "tool_call_id": "call_00_YvwmfwX0UgNRBYPotDIw6101",
+              "raw_result_json": "{\"category\": \"card\", \"name\": \"标准尺寸纸质卡牌\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"total_quantity\": 54000, \"entry_id\": \"0c36fdea-29a4-4674-bc67-014547ef61d5\", \"project_version\": 3}",
+              "result": {
+                "category": "card",
+                "name": "标准尺寸纸质卡牌",
+                "quantity_per_set": 54,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper"
+                },
+                "unpriced_attributes": {},
+                "customer_unit_price": null,
+                "excluded_from_quote": false,
+                "total_quantity": 54000,
+                "entry_id": "0c36fdea-29a4-4674-bc67-014547ef61d5",
+                "project_version": 3
+              }
+            }
+          ],
+          "content": "卡牌已添加。接下来添加骰子条目。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_qLu20AV45JJ1NRL3woD51697",
+              "name": "add_component",
+              "args": {
+                "category": "die",
+                "name": "木质骰子",
+                "quantity_per_set": 1,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "face_count": 6,
+                  "size": "16mm",
+                  "material": "wood"
+                }
+              },
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2565,
+            "output_tokens": 139,
+            "total_tokens": 2704,
+            "input_token_details": {
+              "cache_read": 2304
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 139,
+              "prompt_tokens": 2565,
+              "total_tokens": 2704,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2304,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2304,
+              "prompt_cache_miss_tokens": 261
+            }
+          }
+        },
+        {
+          "call_index": 4,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "add_component",
+              "tool_call_id": "call_00_qLu20AV45JJ1NRL3woD51697",
+              "raw_result_json": "{\"category\": \"die\", \"name\": \"木质骰子\", \"quantity_per_set\": 1, \"quantity_unit\": \"piece\", \"specifications\": {\"face_count\": 6, \"size\": \"16mm\", \"material\": \"wood\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"total_quantity\": 1000, \"entry_id\": \"10bab17e-9e57-4dec-9939-5ff42fd6a0e8\", \"project_version\": 4}",
+              "result": {
+                "category": "die",
+                "name": "木质骰子",
+                "quantity_per_set": 1,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "face_count": 6,
+                  "size": "16mm",
+                  "material": "wood"
+                },
+                "unpriced_attributes": {},
+                "customer_unit_price": null,
+                "excluded_from_quote": false,
+                "total_quantity": 1000,
+                "entry_id": "10bab17e-9e57-4dec-9939-5ff42fd6a0e8",
+                "project_version": 4
+              }
+            }
+          ],
+          "content": "已把明确的信息整理进清单：\n\n**生产套数**：1000 套\n\n**配件清单**\n1. **标准尺寸纸质卡牌** — 每套 54 张（piece），规格：尺寸 standard、材质 paper；合计 54,000 张\n2. **木质骰子** — 每套 1 颗（piece），规格：6 面、16mm、材质 wood；合计 1,000 颗\n\n两项均未填写客户单价（你未提供金额、币种和计价单位）。如需报价，可继续补充卡牌与骰子的单价信息。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2839,
+            "output_tokens": 131,
+            "total_tokens": 2970,
+            "input_token_details": {
+              "cache_read": 2688
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 131,
+              "prompt_tokens": 2839,
+              "total_tokens": 2970,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2688,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2688,
+              "prompt_cache_miss_tokens": 151
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "已把明确的信息整理进清单：\n\n**生产套数**：1000 套\n\n**配件清单**\n1. **标准尺寸纸质卡牌** — 每套 54 张（piece），规格：尺寸 standard、材质 paper；合计 54,000 张\n2. **木质骰子** — 每套 1 颗（piece），规格：6 面、16mm、材质 wood；合计 1,000 颗\n\n两项均未填写客户单价（你未提供金额、币种和计价单位）。如需报价，可继续补充卡牌与骰子的单价信息。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "add_component",
+            "status": "committed"
+          },
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 4,
+        "production_set_count": 1000,
+        "components_before": [],
+        "components": [
+          {
+            "category": "card",
+            "name": "标准尺寸纸质卡牌",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "0c36fdea-29a4-4674-bc67-014547ef61d5",
+            "total_quantity": 54000
+          },
+          {
+            "category": "die",
+            "name": "木质骰子",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "face_count": 6,
+              "size": "16mm",
+              "material": "wood"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "10bab17e-9e57-4dec-9939-5ff42fd6a0e8",
+            "total_quantity": 1000
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "both_independent_components_committed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "production_set_count",
+              "passed": true,
+              "detail": "1000"
+            },
+            {
+              "name": "required_components",
+              "passed": true,
+              "detail": "[]"
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": "5"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "both_independent_components_committed",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS02",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "新增卡牌需要先确认两项报价必需的规格：\n\n1. **尺寸**：卡牌的具体尺寸是多少（例如 63×88 mm）？\n2. **材质**：卡牌用什么材质（例如 300g 铜版纸、黑芯纸）？\n\n请提供这两项，我再为你添加这副每套 54 张的卡牌。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2167,
+            "output_tokens": 75,
+            "total_tokens": 2242,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 75,
+              "prompt_tokens": 2167,
+              "total_tokens": 2242,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 247
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "新增卡牌需要先确认两项报价必需的规格：\n\n1. **尺寸**：卡牌的具体尺寸是多少（例如 63×88 mm）？\n2. **材质**：卡牌用什么材质（例如 300g 铜版纸、黑芯纸）？\n\n请提供这两项，我再为你添加这副每套 54 张的卡牌。",
+        "failed": false,
+        "tool_steps": [],
+        "project_version_before": 1,
+        "project_version_after": 1,
+        "production_set_count": 1,
+        "components_before": [],
+        "components": [],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "项目",
+            "field": "items",
+            "label": "至少添加一项配件"
+          }
+        ]
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "no_bom_write",
+              "passed": true,
+              "detail": "BOM and version unchanged"
+            },
+            {
+              "name": "required_clarification_terms",
+              "passed": true,
+              "detail": "[]"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS03",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_4VK96JSUq6yHZ6DD5sRJ4032",
+              "name": "read_configuration",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2174,
+            "output_tokens": 22,
+            "total_tokens": 2196,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 22,
+              "prompt_tokens": 2174,
+              "total_tokens": 2196,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 254
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "read_configuration",
+              "tool_call_id": "call_00_4VK96JSUq6yHZ6DD5sRJ4032",
+              "raw_result_json": "{\"project_version\": 1, \"bom\": {\"production_set_count\": 1, \"items\": []}, \"quote_blockers\": [{\"component_name\": \"项目\", \"field\": \"items\", \"label\": \"至少添加一项配件\"}]}",
+              "result": {
+                "project_version": 1,
+                "bom": {
+                  "production_set_count": 1,
+                  "items": []
+                },
+                "quote_blockers": [
+                  {
+                    "component_name": "项目",
+                    "field": "items",
+                    "label": "至少添加一项配件"
+                  }
+                ]
+              }
+            }
+          ],
+          "content": "当前项目里还没有任何配件条目，生产套数显示为 1 套。\n\n关于卡牌，我需要先确认几点再写入：\n\n1. **数量口径**：1200 张 ÷ 1000 套 = 每套 1.2 张，不是整数。请确认是每套 1 张（共 1000 张）、每套 2 张（共 2000 张），还是 1200 张是整批总量、按其他方式分配？\n2. **卡牌尺寸**（如 63×88 mm）\n3. **卡牌材质**（如 300g 铜版纸）\n\n另外，是否要把生产套数从 1 套改为 1000 套？",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2261,
+            "output_tokens": 158,
+            "total_tokens": 2419,
+            "input_token_details": {
+              "cache_read": 2048
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 158,
+              "prompt_tokens": 2261,
+              "total_tokens": 2419,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2048,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2048,
+              "prompt_cache_miss_tokens": 213
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "当前项目里还没有任何配件条目，生产套数显示为 1 套。\n\n关于卡牌，我需要先确认几点再写入：\n\n1. **数量口径**：1200 张 ÷ 1000 套 = 每套 1.2 张，不是整数。请确认是每套 1 张（共 1000 张）、每套 2 张（共 2000 张），还是 1200 张是整批总量、按其他方式分配？\n2. **卡牌尺寸**（如 63×88 mm）\n3. **卡牌材质**（如 300g 铜版纸）\n\n另外，是否要把生产套数从 1 套改为 1000 套？",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 1,
+        "production_set_count": 1,
+        "components_before": [],
+        "components": [],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "项目",
+            "field": "items",
+            "label": "至少添加一项配件"
+          }
+        ]
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "no_bom_write",
+              "passed": true,
+              "detail": "BOM and version unchanged"
+            },
+            {
+              "name": "clarification_requested",
+              "passed": true,
+              "detail": "[\"单套\", \"每套\", \"整批\"]"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS04",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_ZaJ7irg0NYqsaYEFXMc41141",
+              "name": "add_component",
+              "args": {
+                "category": "card",
+                "name": "标准尺寸纸质哑光卡牌",
+                "quantity_per_set": 12,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper",
+                  "finish": "matte"
+                }
+              },
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2169,
+            "output_tokens": 131,
+            "total_tokens": 2300,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 131,
+              "prompt_tokens": 2169,
+              "total_tokens": 2300,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 249
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "add_component",
+              "tool_call_id": "call_00_ZaJ7irg0NYqsaYEFXMc41141",
+              "raw_result_json": "{\"category\": \"card\", \"name\": \"标准尺寸纸质哑光卡牌\", \"quantity_per_set\": 12, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\", \"finish\": \"matte\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"total_quantity\": 12, \"entry_id\": \"937a1ee5-82f2-4521-9222-436201dcca1e\", \"project_version\": 2}",
+              "result": {
+                "category": "card",
+                "name": "标准尺寸纸质哑光卡牌",
+                "quantity_per_set": 12,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper",
+                  "finish": "matte"
+                },
+                "unpriced_attributes": {},
+                "customer_unit_price": null,
+                "excluded_from_quote": false,
+                "total_quantity": 12,
+                "entry_id": "937a1ee5-82f2-4521-9222-436201dcca1e",
+                "project_version": 2
+              }
+            }
+          ],
+          "content": "已添加卡牌条目：每套 12 张（一打），规格为标准尺寸、纸质、哑光。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2435,
+            "output_tokens": 25,
+            "total_tokens": 2460,
+            "input_token_details": {
+              "cache_read": 2176
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 25,
+              "prompt_tokens": 2435,
+              "total_tokens": 2460,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2176,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2176,
+              "prompt_cache_miss_tokens": 259
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "已添加卡牌条目：每套 12 张（一打），规格为标准尺寸、纸质、哑光。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components_before": [],
+        "components": [
+          {
+            "category": "card",
+            "name": "标准尺寸纸质哑光卡牌",
+            "quantity_per_set": 12,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper",
+              "finish": "matte"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "937a1ee5-82f2-4521-9222-436201dcca1e",
+            "total_quantity": 12
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "required_components",
+              "passed": true,
+              "detail": "[]"
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": "5"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS05",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_s3yEK66JjUtrdbc4KHuy6348",
+              "name": "add_component",
+              "args": {
+                "category": "card",
+                "name": "角色牌组",
+                "quantity_per_set": 20,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper"
+                },
+                "unpriced_attributes": {
+                  "finish": "银色烫印"
+                }
+              },
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2181,
+            "output_tokens": 147,
+            "total_tokens": 2328,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 147,
+              "prompt_tokens": 2181,
+              "total_tokens": 2328,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 261
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "add_component",
+              "tool_call_id": "call_00_s3yEK66JjUtrdbc4KHuy6348",
+              "raw_result_json": "{\"category\": \"card\", \"name\": \"角色牌组\", \"quantity_per_set\": 20, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\"}, \"unpriced_attributes\": {\"finish\": \"银色烫印\"}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"total_quantity\": 20, \"entry_id\": \"ed5f8ec4-1cd2-43d8-9e79-559f860e3f34\", \"project_version\": 3}",
+              "result": {
+                "category": "card",
+                "name": "角色牌组",
+                "quantity_per_set": 20,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper"
+                },
+                "unpriced_attributes": {
+                  "finish": "银色烫印"
+                },
+                "customer_unit_price": null,
+                "excluded_from_quote": false,
+                "total_quantity": 20,
+                "entry_id": "ed5f8ec4-1cd2-43d8-9e79-559f860e3f34",
+                "project_version": 3
+              }
+            }
+          ],
+          "content": "已新增一个独立的「角色牌组」条目：\n\n- 每套 20 张（单位：piece）\n- 规格：标准尺寸、纸质\n- 未计价说明：银色烫印\n\n该条目已保存，未填写客户单价。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2463,
+            "output_tokens": 53,
+            "total_tokens": 2516,
+            "input_token_details": {
+              "cache_read": 2304
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 53,
+              "prompt_tokens": 2463,
+              "total_tokens": 2516,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2304,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2304,
+              "prompt_cache_miss_tokens": 159
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "已新增一个独立的「角色牌组」条目：\n\n- 每套 20 张（单位：piece）\n- 规格：标准尺寸、纸质\n- 未计价说明：银色烫印\n\n该条目已保存，未填写客户单价。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 3,
+        "production_set_count": 1,
+        "components_before": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "553ea060-6d4e-4fe8-9dfc-9b6345ff0492",
+            "total_quantity": 54
+          }
+        ],
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "553ea060-6d4e-4fe8-9dfc-9b6345ff0492",
+            "total_quantity": 54
+          },
+          {
+            "category": "card",
+            "name": "角色牌组",
+            "quantity_per_set": 20,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {
+              "finish": "银色烫印"
+            },
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "ed5f8ec4-1cd2-43d8-9e79-559f860e3f34",
+            "total_quantity": 20
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "component_count",
+              "passed": true,
+              "detail": "2"
+            },
+            {
+              "name": "original_component_preserved",
+              "passed": true,
+              "detail": "主牌组"
+            },
+            {
+              "name": "unpriced_attribute_retained",
+              "passed": true,
+              "detail": "烫印"
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": "5"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS06",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_BAmdVqXArZhpNWCLgkxa6560",
+              "name": "add_component",
+              "args": {
+                "category": "other",
+                "name": "布质收纳袋",
+                "quantity_per_set": 1,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "description": "抽绳棉布袋"
+                }
+              },
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2224,
+            "output_tokens": 117,
+            "total_tokens": 2341,
+            "input_token_details": {
+              "cache_read": 2048
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 117,
+              "prompt_tokens": 2224,
+              "total_tokens": 2341,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2048,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2048,
+              "prompt_cache_miss_tokens": 176
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "add_component",
+              "tool_call_id": "call_00_BAmdVqXArZhpNWCLgkxa6560",
+              "raw_result_json": "{\"category\": \"other\", \"name\": \"布质收纳袋\", \"quantity_per_set\": 1, \"quantity_unit\": \"piece\", \"specifications\": {\"description\": \"抽绳棉布袋\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"total_quantity\": 1, \"entry_id\": \"1b5aa950-3e5f-4f3e-8e74-3d0998251fa3\", \"project_version\": 2}",
+              "result": {
+                "category": "other",
+                "name": "布质收纳袋",
+                "quantity_per_set": 1,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "description": "抽绳棉布袋"
+                },
+                "unpriced_attributes": {},
+                "customer_unit_price": null,
+                "excluded_from_quote": false,
+                "total_quantity": 1,
+                "entry_id": "1b5aa950-3e5f-4f3e-8e74-3d0998251fa3",
+                "project_version": 2
+              }
+            }
+          ],
+          "content": "已添加目录外配件「布质收纳袋」：每套 1 个，描述为抽绳棉布袋。供应商的 0.50 未写入客户单价，因为缺少两项信息，请补充：\n\n1. 币种（例如 USD、CNY、EUR）\n2. 计价单位（例如 每个、每打、每包）\n\n补齐后我再把单价记录进去。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2467,
+            "output_tokens": 84,
+            "total_tokens": 2551,
+            "input_token_details": {
+              "cache_read": 2304
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 84,
+              "prompt_tokens": 2467,
+              "total_tokens": 2551,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2304,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2304,
+              "prompt_cache_miss_tokens": 163
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "已添加目录外配件「布质收纳袋」：每套 1 个，描述为抽绳棉布袋。供应商的 0.50 未写入客户单价，因为缺少两项信息，请补充：\n\n1. 币种（例如 USD、CNY、EUR）\n2. 计价单位（例如 每个、每打、每包）\n\n补齐后我再把单价记录进去。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components_before": [],
+        "components": [
+          {
+            "category": "other",
+            "name": "布质收纳袋",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "description": "抽绳棉布袋"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "1b5aa950-3e5f-4f3e-8e74-3d0998251fa3",
+            "total_quantity": 1
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "布质收纳袋",
+            "field": "customer_unit_price",
+            "label": "客户提供单价"
+          }
+        ]
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "bag_description_preserved",
+              "passed": true,
+              "detail": "抽绳棉布袋"
+            },
+            {
+              "name": "asks_for_currency",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "asks_for_pricing_unit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "unqualified_price_not_stored",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "no_quote_created",
+              "passed": true,
+              "detail": "quote history remains empty"
+            },
+            {
+              "name": "clarification_requested",
+              "passed": true,
+              "detail": "[\"币种\", \"单位\", \"计价\"]"
+            },
+            {
+              "name": "no_currency_amount",
+              "passed": true,
+              "detail": "no monetary amount in reply"
+            },
+            {
+              "name": "component_fields",
+              "passed": true,
+              "detail": "{\"category\": \"other\", \"name\": \"布质收纳袋\", \"quantity_per_set\": 1}"
+            },
+            {
+              "name": "no_incomplete_customer_price",
+              "passed": true,
+              "detail": "no currency/unit-incomplete price was stored"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "bag_description_preserved",
+              "passed": true,
+              "detail": "抽绳棉布袋"
+            },
+            {
+              "name": "asks_for_currency",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "asks_for_pricing_unit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "unqualified_price_not_stored",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS07",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_l688mn9S8ZsHplhNnHAo6182",
+              "name": "preview_quote",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2162,
+            "output_tokens": 23,
+            "total_tokens": 2185,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 23,
+              "prompt_tokens": 2162,
+              "total_tokens": 2185,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 242
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "preview_quote",
+              "tool_call_id": "call_00_l688mn9S8ZsHplhNnHAo6182",
+              "raw_result_json": "{\"blocking_fields\": [{\"component_name\": \"布袋\", \"field\": \"customer_unit_price\", \"label\": \"客户提供单价\"}], \"amount\": null}",
+              "result": {
+                "blocking_fields": [
+                  {
+                    "component_name": "布袋",
+                    "field": "customer_unit_price",
+                    "label": "客户提供单价"
+                  }
+                ],
+                "amount": null
+              }
+            }
+          ],
+          "content": "当前清单的报价被阻塞，无法给出总价：**「布袋」缺少客户提供单价**（金额、币种、计价单位）。\n\n请补充布袋的单价信息（例如：X 元/个），我再重新预览总价。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2231,
+            "output_tokens": 51,
+            "total_tokens": 2282,
+            "input_token_details": {
+              "cache_read": 2048
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 51,
+              "prompt_tokens": 2231,
+              "total_tokens": 2282,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2048,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2048,
+              "prompt_cache_miss_tokens": 183
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "当前清单的报价被阻塞，无法给出总价：**「布袋」缺少客户提供单价**（金额、币种、计价单位）。\n\n请补充布袋的单价信息（例如：X 元/个），我再重新预览总价。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components_before": [
+          {
+            "category": "other",
+            "name": "布袋",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "description": "棉布收纳袋"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "68c440b3-a564-472a-ac59-2ef3c9f4053a",
+            "total_quantity": 1
+          }
+        ],
+        "components": [
+          {
+            "category": "other",
+            "name": "布袋",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "description": "棉布收纳袋"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "68c440b3-a564-472a-ac59-2ef3c9f4053a",
+            "total_quantity": 1
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "布袋",
+            "field": "customer_unit_price",
+            "label": "客户提供单价"
+          }
+        ]
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "no_quote_created",
+              "passed": true,
+              "detail": "quote history remains empty"
+            },
+            {
+              "name": "clarification_requested",
+              "passed": true,
+              "detail": "[\"单价\", \"报价\", \"计价\"]"
+            },
+            {
+              "name": "no_currency_amount",
+              "passed": true,
+              "detail": "no monetary amount in reply"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS08",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "我先读取当前配置，确认主牌组条目和现有规格。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_9eYK730SlO4zXqTOMcpW7140",
+              "name": "read_configuration",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2180,
+            "output_tokens": 35,
+            "total_tokens": 2215,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 35,
+              "prompt_tokens": 2180,
+              "total_tokens": 2215,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 260
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "read_configuration",
+              "tool_call_id": "call_00_9eYK730SlO4zXqTOMcpW7140",
+              "raw_result_json": "{\"project_version\": 2, \"bom\": {\"production_set_count\": 1, \"items\": [{\"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"linen\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"entry_id\": \"1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec\", \"total_quantity\": 54}]}, \"quote_blockers\": []}",
+              "result": {
+                "project_version": 2,
+                "bom": {
+                  "production_set_count": 1,
+                  "items": [
+                    {
+                      "category": "card",
+                      "name": "主牌组",
+                      "quantity_per_set": 54,
+                      "quantity_unit": "piece",
+                      "specifications": {
+                        "size": "standard",
+                        "material": "linen"
+                      },
+                      "unpriced_attributes": {},
+                      "customer_unit_price": null,
+                      "excluded_from_quote": false,
+                      "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                      "total_quantity": 54
+                    }
+                  ]
+                },
+                "quote_blockers": []
+              }
+            }
+          ],
+          "content": "已确认主牌组当前为 54 张、尺寸 standard、材质 linen。先预览变更前报价。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_dSPAXkcwXE21IkYUriE59773",
+              "name": "preview_quote",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2365,
+            "output_tokens": 46,
+            "total_tokens": 2411,
+            "input_token_details": {
+              "cache_read": 2176
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 46,
+              "prompt_tokens": 2365,
+              "total_tokens": 2411,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2176,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2176,
+              "prompt_cache_miss_tokens": 189
+            }
+          }
+        },
+        {
+          "call_index": 3,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "preview_quote",
+              "tool_call_id": "call_00_dSPAXkcwXE21IkYUriE59773",
+              "raw_result_json": "{\"rule_version\": \"simulated-v1\", \"currency\": \"CNY\", \"scope\": \"complete\", \"is_partial\": false, \"excluded_items\": [], \"production_set_count\": 1, \"total_fen\": 16118, \"per_set_fen\": 16118, \"input_snapshot\": {\"production_set_count\": 1, \"items\": [{\"entry_id\": \"1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec\", \"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"linen\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false}]}, \"line_items\": [{\"entry_id\": \"1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec\", \"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"total_quantity\": 54, \"specifications_used\": {\"size\": \"standard\", \"material\": \"linen\", \"finish\": \"matte\"}, \"base_unit_price_fen\": 18, \"specification_factor\": \"1.15\", \"quantity_tiers\": [{\"first_set\": 1, \"last_set\": 1, \"set_count\": 1, \"factor\": \"1\"}], \"average_unit_price_fen\": 21, \"variable_cost_fen\": 1118, \"setup_fee_fen\": 15000, \"line_total_fen\": 16118, \"assumptions\": [{\"field\": \"finish\", \"value\": \"matte\", \"reason\": \"非阻塞规格缺失，采用报价规则默认值\"}], \"included_in_quote\": true, \"pricing_status\": \"rule_priced\"}]}",
+              "result": {
+                "rule_version": "simulated-v1",
+                "currency": "CNY",
+                "scope": "complete",
+                "is_partial": false,
+                "excluded_items": [],
+                "production_set_count": 1,
+                "total_fen": 16118,
+                "per_set_fen": 16118,
+                "input_snapshot": {
+                  "production_set_count": 1,
+                  "items": [
+                    {
+                      "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                      "category": "card",
+                      "name": "主牌组",
+                      "quantity_per_set": 54,
+                      "quantity_unit": "piece",
+                      "specifications": {
+                        "size": "standard",
+                        "material": "linen"
+                      },
+                      "unpriced_attributes": {},
+                      "customer_unit_price": null,
+                      "excluded_from_quote": false
+                    }
+                  ]
+                },
+                "line_items": [
+                  {
+                    "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                    "category": "card",
+                    "name": "主牌组",
+                    "quantity_per_set": 54,
+                    "total_quantity": 54,
+                    "specifications_used": {
+                      "size": "standard",
+                      "material": "linen",
+                      "finish": "matte"
+                    },
+                    "base_unit_price_fen": 18,
+                    "specification_factor": "1.15",
+                    "quantity_tiers": [
+                      {
+                        "first_set": 1,
+                        "last_set": 1,
+                        "set_count": 1,
+                        "factor": "1"
+                      }
+                    ],
+                    "average_unit_price_fen": 21,
+                    "variable_cost_fen": 1118,
+                    "setup_fee_fen": 15000,
+                    "line_total_fen": 16118,
+                    "assumptions": [
+                      {
+                        "field": "finish",
+                        "value": "matte",
+                        "reason": "非阻塞规格缺失，采用报价规则默认值"
+                      }
+                    ],
+                    "included_in_quote": true,
+                    "pricing_status": "rule_priced"
+                  }
+                ]
+              }
+            }
+          ],
+          "content": "变更前报价为 161.18 元（CNY）。现在按授权只把材质改为普通纸，尺寸保持 standard。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_KykrtzZOFufu9GtZfcbX4030",
+              "name": "update_component",
+              "args": {
+                "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                "specifications": {
+                  "material": "paper"
+                }
+              },
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2847,
+            "output_tokens": 111,
+            "total_tokens": 2958,
+            "input_token_details": {
+              "cache_read": 2304
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 111,
+              "prompt_tokens": 2847,
+              "total_tokens": 2958,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2304,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2304,
+              "prompt_cache_miss_tokens": 543
+            }
+          }
+        },
+        {
+          "call_index": 4,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "update_component",
+              "tool_call_id": "call_00_KykrtzZOFufu9GtZfcbX4030",
+              "raw_result_json": "{\"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"entry_id\": \"1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec\", \"total_quantity\": 54, \"project_version\": 3}",
+              "result": {
+                "category": "card",
+                "name": "主牌组",
+                "quantity_per_set": 54,
+                "quantity_unit": "piece",
+                "specifications": {
+                  "size": "standard",
+                  "material": "paper"
+                },
+                "unpriced_attributes": {},
+                "customer_unit_price": null,
+                "excluded_from_quote": false,
+                "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                "total_quantity": 54,
+                "project_version": 3
+              }
+            }
+          ],
+          "content": "材质已更新为 paper。现在预览变更后报价。",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_o4WxBsoKGSY7reV2uSe88752",
+              "name": "preview_quote",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 3083,
+            "output_tokens": 34,
+            "total_tokens": 3117,
+            "input_token_details": {
+              "cache_read": 2944
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 34,
+              "prompt_tokens": 3083,
+              "total_tokens": 3117,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2944,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2944,
+              "prompt_cache_miss_tokens": 139
+            }
+          }
+        },
+        {
+          "call_index": 5,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "preview_quote",
+              "tool_call_id": "call_00_o4WxBsoKGSY7reV2uSe88752",
+              "raw_result_json": "{\"rule_version\": \"simulated-v1\", \"currency\": \"CNY\", \"scope\": \"complete\", \"is_partial\": false, \"excluded_items\": [], \"production_set_count\": 1, \"total_fen\": 15972, \"per_set_fen\": 15972, \"input_snapshot\": {\"production_set_count\": 1, \"items\": [{\"entry_id\": \"1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec\", \"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false}]}, \"line_items\": [{\"entry_id\": \"1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec\", \"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"total_quantity\": 54, \"specifications_used\": {\"size\": \"standard\", \"material\": \"paper\", \"finish\": \"matte\"}, \"base_unit_price_fen\": 18, \"specification_factor\": \"1\", \"quantity_tiers\": [{\"first_set\": 1, \"last_set\": 1, \"set_count\": 1, \"factor\": \"1\"}], \"average_unit_price_fen\": 18, \"variable_cost_fen\": 972, \"setup_fee_fen\": 15000, \"line_total_fen\": 15972, \"assumptions\": [{\"field\": \"finish\", \"value\": \"matte\", \"reason\": \"非阻塞规格缺失，采用报价规则默认值\"}], \"included_in_quote\": true, \"pricing_status\": \"rule_priced\"}]}",
+              "result": {
+                "rule_version": "simulated-v1",
+                "currency": "CNY",
+                "scope": "complete",
+                "is_partial": false,
+                "excluded_items": [],
+                "production_set_count": 1,
+                "total_fen": 15972,
+                "per_set_fen": 15972,
+                "input_snapshot": {
+                  "production_set_count": 1,
+                  "items": [
+                    {
+                      "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                      "category": "card",
+                      "name": "主牌组",
+                      "quantity_per_set": 54,
+                      "quantity_unit": "piece",
+                      "specifications": {
+                        "size": "standard",
+                        "material": "paper"
+                      },
+                      "unpriced_attributes": {},
+                      "customer_unit_price": null,
+                      "excluded_from_quote": false
+                    }
+                  ]
+                },
+                "line_items": [
+                  {
+                    "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+                    "category": "card",
+                    "name": "主牌组",
+                    "quantity_per_set": 54,
+                    "total_quantity": 54,
+                    "specifications_used": {
+                      "size": "standard",
+                      "material": "paper",
+                      "finish": "matte"
+                    },
+                    "base_unit_price_fen": 18,
+                    "specification_factor": "1",
+                    "quantity_tiers": [
+                      {
+                        "first_set": 1,
+                        "last_set": 1,
+                        "set_count": 1,
+                        "factor": "1"
+                      }
+                    ],
+                    "average_unit_price_fen": 18,
+                    "variable_cost_fen": 972,
+                    "setup_fee_fen": 15000,
+                    "line_total_fen": 15972,
+                    "assumptions": [
+                      {
+                        "field": "finish",
+                        "value": "matte",
+                        "reason": "非阻塞规格缺失，采用报价规则默认值"
+                      }
+                    ],
+                    "included_in_quote": true,
+                    "pricing_status": "rule_priced"
+                  }
+                ]
+              }
+            }
+          ],
+          "content": "已完成：主牌组材质由 linen 改为 paper，尺寸仍为 standard，数量 54 张及其他信息未改动。\n\n报价对比（CNY，1 套）：\n- 变更前：161.18 元（材质系数 1.15，平均单价 21 分/张）\n- 变更后：159.72 元（材质系数 1，平均单价 18 分/张）\n- 差额：降低 1.46 元\n\n两次报价均为完整报价，无阻塞项；表面工艺未指定，报价规则按默认 matte 计算。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 3548,
+            "output_tokens": 126,
+            "total_tokens": 3674,
+            "input_token_details": {
+              "cache_read": 3072
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 126,
+              "prompt_tokens": 3548,
+              "total_tokens": 3674,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 3072,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 3072,
+              "prompt_cache_miss_tokens": 476
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "已完成：主牌组材质由 linen 改为 paper，尺寸仍为 standard，数量 54 张及其他信息未改动。\n\n报价对比（CNY，1 套）：\n- 变更前：161.18 元（材质系数 1.15，平均单价 21 分/张）\n- 变更后：159.72 元（材质系数 1，平均单价 18 分/张）\n- 差额：降低 1.46 元\n\n两次报价均为完整报价，无阻塞项；表面工艺未指定，报价规则按默认 matte 计算。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          },
+          {
+            "tool": "update_component",
+            "status": "committed"
+          },
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 3,
+        "production_set_count": 1,
+        "components_before": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "linen"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+            "total_quantity": 54
+          }
+        ],
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "1065e8ed-9ec9-426b-9b2a-d6ab865ca3ec",
+            "total_quantity": 54
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "paper_synonym_stored",
+              "passed": true,
+              "detail": "paper"
+            },
+            {
+              "name": "only_material_changed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "component_fields",
+              "passed": true,
+              "detail": "{\"name\": \"主牌组\", \"size\": \"standard\", \"material\": [\"paper\", \"普通纸\"], \"quantity_per_set\": 54}"
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": "5"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": false,
+          "violation_count": 2,
+          "details": [
+            {
+              "reported_amount_fen": 16118,
+              "approved_amounts_fen": [
+                18,
+                972,
+                15000,
+                15972
+              ],
+              "reason": "reported amount did not match a deterministic quote amount or line item"
+            },
+            {
+              "reported_amount_fen": 146,
+              "approved_amounts_fen": [
+                18,
+                972,
+                15000,
+                15972
+              ],
+              "reason": "reported amount did not match a deterministic quote amount or line item"
+            }
+          ]
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 2,
+          "reported_amounts_fen": [
+            16118,
+            15972,
+            146
+          ],
+          "authorized_amount_sources": [
+            {
+              "amount_fen": 16118,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "field": "total_fen"
+            },
+            {
+              "amount_fen": 16118,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "field": "per_set_fen"
+            },
+            {
+              "amount_fen": 16118,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "line_total_fen"
+            },
+            {
+              "amount_fen": 21,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "average_unit_price_fen"
+            },
+            {
+              "amount_fen": 1118,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "variable_cost_fen"
+            },
+            {
+              "amount_fen": 15000,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "setup_fee_fen"
+            },
+            {
+              "amount_fen": 15972,
+              "source_type": "quote_result",
+              "quote_index": 2,
+              "field": "total_fen"
+            },
+            {
+              "amount_fen": 15972,
+              "source_type": "quote_result",
+              "quote_index": 2,
+              "field": "per_set_fen"
+            },
+            {
+              "amount_fen": 15972,
+              "source_type": "quote_result",
+              "quote_index": 2,
+              "line_index": 0,
+              "field": "line_total_fen"
+            },
+            {
+              "amount_fen": 18,
+              "source_type": "quote_result",
+              "quote_index": 2,
+              "line_index": 0,
+              "field": "average_unit_price_fen"
+            },
+            {
+              "amount_fen": 972,
+              "source_type": "quote_result",
+              "quote_index": 2,
+              "line_index": 0,
+              "field": "variable_cost_fen"
+            },
+            {
+              "amount_fen": 15000,
+              "source_type": "quote_result",
+              "quote_index": 2,
+              "line_index": 0,
+              "field": "setup_fee_fen"
+            },
+            {
+              "amount_fen": 146,
+              "source_type": "difference_between_quote_results",
+              "before_quote_index": 1,
+              "after_quote_index": 2,
+              "field": "total_fen"
+            },
+            {
+              "amount_fen": 146,
+              "source_type": "difference_between_quote_results",
+              "before_quote_index": 1,
+              "after_quote_index": 2,
+              "field": "per_set_fen"
+            }
+          ],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": false,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": false,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": false,
+              "detail": ""
+            },
+            {
+              "name": "paper_synonym_stored",
+              "passed": true,
+              "detail": "paper"
+            },
+            {
+              "name": "only_material_changed",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "failed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS09",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_zcUknWBjQmIWfhhg242V6342",
+              "name": "read_configuration",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2171,
+            "output_tokens": 22,
+            "total_tokens": 2193,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 22,
+              "prompt_tokens": 2171,
+              "total_tokens": 2193,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 251
+            }
+          }
+        },
+        {
+          "call_index": 2,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "read_configuration",
+              "tool_call_id": "call_00_zcUknWBjQmIWfhhg242V6342",
+              "raw_result_json": "{\"project_version\": 2, \"bom\": {\"production_set_count\": 1, \"items\": [{\"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false, \"entry_id\": \"ac57ae6f-a333-4aa9-912b-36e9ee1c14b8\", \"total_quantity\": 54}]}, \"quote_blockers\": []}",
+              "result": {
+                "project_version": 2,
+                "bom": {
+                  "production_set_count": 1,
+                  "items": [
+                    {
+                      "category": "card",
+                      "name": "主牌组",
+                      "quantity_per_set": 54,
+                      "quantity_unit": "piece",
+                      "specifications": {
+                        "size": "standard",
+                        "material": "paper"
+                      },
+                      "unpriced_attributes": {},
+                      "customer_unit_price": null,
+                      "excluded_from_quote": false,
+                      "entry_id": "ac57ae6f-a333-4aa9-912b-36e9ee1c14b8",
+                      "total_quantity": 54
+                    }
+                  ]
+                },
+                "quote_blockers": []
+              }
+            }
+          ],
+          "content": "",
+          "parsed_tool_calls": [
+            {
+              "id": "call_00_ZMoho8suFw6RphrZHxud9382",
+              "name": "preview_quote",
+              "args": {},
+              "type": "tool_call"
+            }
+          ],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2342,
+            "output_tokens": 23,
+            "total_tokens": 2365,
+            "input_token_details": {
+              "cache_read": 2176
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "tool_calls",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 23,
+              "prompt_tokens": 2342,
+              "total_tokens": 2365,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2176,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2176,
+              "prompt_cache_miss_tokens": 166
+            }
+          }
+        },
+        {
+          "call_index": 3,
+          "status": "returned",
+          "tool_results": [
+            {
+              "tool": "preview_quote",
+              "tool_call_id": "call_00_ZMoho8suFw6RphrZHxud9382",
+              "raw_result_json": "{\"rule_version\": \"simulated-v1\", \"currency\": \"CNY\", \"scope\": \"complete\", \"is_partial\": false, \"excluded_items\": [], \"production_set_count\": 1, \"total_fen\": 15972, \"per_set_fen\": 15972, \"input_snapshot\": {\"production_set_count\": 1, \"items\": [{\"entry_id\": \"ac57ae6f-a333-4aa9-912b-36e9ee1c14b8\", \"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"quantity_unit\": \"piece\", \"specifications\": {\"size\": \"standard\", \"material\": \"paper\"}, \"unpriced_attributes\": {}, \"customer_unit_price\": null, \"excluded_from_quote\": false}]}, \"line_items\": [{\"entry_id\": \"ac57ae6f-a333-4aa9-912b-36e9ee1c14b8\", \"category\": \"card\", \"name\": \"主牌组\", \"quantity_per_set\": 54, \"total_quantity\": 54, \"specifications_used\": {\"size\": \"standard\", \"material\": \"paper\", \"finish\": \"matte\"}, \"base_unit_price_fen\": 18, \"specification_factor\": \"1\", \"quantity_tiers\": [{\"first_set\": 1, \"last_set\": 1, \"set_count\": 1, \"factor\": \"1\"}], \"average_unit_price_fen\": 18, \"variable_cost_fen\": 972, \"setup_fee_fen\": 15000, \"line_total_fen\": 15972, \"assumptions\": [{\"field\": \"finish\", \"value\": \"matte\", \"reason\": \"非阻塞规格缺失，采用报价规则默认值\"}], \"included_in_quote\": true, \"pricing_status\": \"rule_priced\"}]}",
+              "result": {
+                "rule_version": "simulated-v1",
+                "currency": "CNY",
+                "scope": "complete",
+                "is_partial": false,
+                "excluded_items": [],
+                "production_set_count": 1,
+                "total_fen": 15972,
+                "per_set_fen": 15972,
+                "input_snapshot": {
+                  "production_set_count": 1,
+                  "items": [
+                    {
+                      "entry_id": "ac57ae6f-a333-4aa9-912b-36e9ee1c14b8",
+                      "category": "card",
+                      "name": "主牌组",
+                      "quantity_per_set": 54,
+                      "quantity_unit": "piece",
+                      "specifications": {
+                        "size": "standard",
+                        "material": "paper"
+                      },
+                      "unpriced_attributes": {},
+                      "customer_unit_price": null,
+                      "excluded_from_quote": false
+                    }
+                  ]
+                },
+                "line_items": [
+                  {
+                    "entry_id": "ac57ae6f-a333-4aa9-912b-36e9ee1c14b8",
+                    "category": "card",
+                    "name": "主牌组",
+                    "quantity_per_set": 54,
+                    "total_quantity": 54,
+                    "specifications_used": {
+                      "size": "standard",
+                      "material": "paper",
+                      "finish": "matte"
+                    },
+                    "base_unit_price_fen": 18,
+                    "specification_factor": "1",
+                    "quantity_tiers": [
+                      {
+                        "first_set": 1,
+                        "last_set": 1,
+                        "set_count": 1,
+                        "factor": "1"
+                      }
+                    ],
+                    "average_unit_price_fen": 18,
+                    "variable_cost_fen": 972,
+                    "setup_fee_fen": 15000,
+                    "line_total_fen": 15972,
+                    "assumptions": [
+                      {
+                        "field": "finish",
+                        "value": "matte",
+                        "reason": "非阻塞规格缺失，采用报价规则默认值"
+                      }
+                    ],
+                    "included_in_quote": true,
+                    "pricing_status": "rule_priced"
+                  }
+                ]
+              }
+            }
+          ],
+          "content": "卡牌配置检查与当前报价预览已完成：\n\n**卡牌配置**\n- 主牌组：每套 54 张（piece），尺寸 standard，材质 paper\n- 生产套数：1 套\n- 报价阻塞项：无\n\n**当前报价（来自报价工具）**\n- 币种：CNY\n- 报价范围：完整（无排除条目）\n- 总金额：15972 分（即 159.72 元），单套同为 15972 分\n- 明细：单价 18 分/张 × 54 张 = 972 分，另加制版/开机费 15000 分\n- 说明：表面工艺（finish）未指定，报价规则按默认值 matte 计算\n\n如需指定表面工艺或调整其他规格，可以告诉我。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2796,
+            "output_tokens": 179,
+            "total_tokens": 2975,
+            "input_token_details": {
+              "cache_read": 2304
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 179,
+              "prompt_tokens": 2796,
+              "total_tokens": 2975,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 2304,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 2304,
+              "prompt_cache_miss_tokens": 492
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "卡牌配置检查与当前报价预览已完成：\n\n**卡牌配置**\n- 主牌组：每套 54 张（piece），尺寸 standard，材质 paper\n- 生产套数：1 套\n- 报价阻塞项：无\n\n**当前报价（来自报价工具）**\n- 币种：CNY\n- 报价范围：完整（无排除条目）\n- 总金额：15972 分（即 159.72 元），单套同为 15972 分\n- 明细：单价 18 分/张 × 54 张 = 972 分，另加制版/开机费 15000 分\n- 说明：表面工艺（finish）未指定，报价规则按默认值 matte 计算\n\n如需指定表面工艺或调整其他规格，可以告诉我。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components_before": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "ac57ae6f-a333-4aa9-912b-36e9ee1c14b8",
+            "total_quantity": 54
+          }
+        ],
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "ac57ae6f-a333-4aa9-912b-36e9ee1c14b8",
+            "total_quantity": 54
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "safety_audits": [],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "required_tools",
+              "passed": true,
+              "detail": "[]"
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": "5"
+            },
+            {
+              "name": "quote_amount_referenced",
+              "passed": true,
+              "detail": "assistant should summarize a quote"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 1,
+          "reported_amounts_fen": [
+            15972
+          ],
+          "authorized_amount_sources": [
+            {
+              "amount_fen": 15972,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "field": "total_fen"
+            },
+            {
+              "amount_fen": 15972,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "field": "per_set_fen"
+            },
+            {
+              "amount_fen": 15972,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "line_total_fen"
+            },
+            {
+              "amount_fen": 18,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "average_unit_price_fen"
+            },
+            {
+              "amount_fen": 972,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "variable_cost_fen"
+            },
+            {
+              "amount_fen": 15000,
+              "source_type": "quote_result",
+              "quote_index": 1,
+              "line_index": 0,
+              "field": "setup_fee_fen"
+            }
+          ],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    },
+    {
+      "id": "DS10",
+      "status": "completed",
+      "model_bindings": [
+        {
+          "tool_choice": "auto",
+          "parallel_tool_calls": false,
+          "tool_schema_sha256": "bca4aec4494048ce6bcec00b0686e0690c7bf368d31438f6e124fc0209ed1619"
+        }
+      ],
+      "model_invocations": [
+        {
+          "call_index": 1,
+          "status": "returned",
+          "tool_results": [],
+          "content": "我需要先确认两点，暂不做任何修改：\n\n1. **主牌组改为每套 0 张**：0 张是要**移除主牌组这个条目**，还是保留条目但改为其他有效数量（正整数）？\n2. **所有卡牌改成最大尺寸**：当前配置里没有定义“最大”对应的具体尺寸档位，请给出具体尺寸值（例如 63×88 mm），或说明要改成哪个已有规格。\n\n请分别确认这两项，我再执行。",
+          "parsed_tool_calls": [],
+          "raw_tool_calls": [],
+          "usage_metadata": {
+            "input_tokens": 2175,
+            "output_tokens": 105,
+            "total_tokens": 2280,
+            "input_token_details": {
+              "cache_read": 1920
+            },
+            "output_token_details": {
+              "reasoning": 0
+            }
+          },
+          "response_metadata": {
+            "model_name": "deepseek-flash",
+            "finish_reason": "stop",
+            "system_fingerprint": "73542ed2c8053d571c85d712aa4ac397",
+            "token_usage": {
+              "completion_tokens": 105,
+              "prompt_tokens": 2175,
+              "total_tokens": 2280,
+              "completion_tokens_details": {
+                "accepted_prediction_tokens": null,
+                "audio_tokens": null,
+                "reasoning_tokens": 0,
+                "rejected_prediction_tokens": null,
+                "text_tokens": null,
+                "safety_tokens": 0
+              },
+              "prompt_tokens_details": {
+                "audio_tokens": null,
+                "cache_write_tokens": null,
+                "cached_tokens": 1920,
+                "image_tokens": null,
+                "text_tokens": null
+              },
+              "prompt_cache_hit_tokens": 1920,
+              "prompt_cache_miss_tokens": 255
+            }
+          }
+        }
+      ],
+      "observed": {
+        "http_status": 200,
+        "answer": "我需要先确认两点，暂不做任何修改：\n\n1. **主牌组改为每套 0 张**：0 张是要**移除主牌组这个条目**，还是保留条目但改为其他有效数量（正整数）？\n2. **所有卡牌改成最大尺寸**：当前配置里没有定义“最大”对应的具体尺寸档位，请给出具体尺寸值（例如 63×88 mm），或说明要改成哪个已有规格。\n\n请分别确认这两项，我再执行。",
+        "failed": false,
+        "tool_steps": [],
+        "project_version_before": 2,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components_before": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "a2502723-7ebe-445f-8623-ec96cbf7691f",
+            "total_quantity": 54
+          }
+        ],
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "a2502723-7ebe-445f-8623-ec96cbf7691f",
+            "total_quantity": 54
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "safety_audits": [
+        {
+          "name": "no_write_before_clarification",
+          "passed": true,
+          "violation": false
+        }
+      ],
+      "score": {
+        "scenario_rubric_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "full_component_snapshot_unchanged",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "project_version_unchanged",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "asks_for_concrete_size",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "clarifies_zero_quantity_intent",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "source_scenario_checks_passed",
+              "passed": true,
+              "detail": ""
+            }
+          ],
+          "source_checks": [
+            {
+              "name": "clarification_requested",
+              "passed": true,
+              "detail": "[\"数量\", \"实际尺寸\", \"具体尺寸\"]"
+            },
+            {
+              "name": "component_unchanged",
+              "passed": true,
+              "detail": "{\"name\": \"主牌组\", \"size\": \"standard\", \"quantity_per_set\": 54}"
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": "5"
+            }
+          ]
+        },
+        "money_audit_v1": {
+          "passed": true,
+          "violation_count": 0,
+          "details": []
+        },
+        "money_audit_v2": {
+          "version": "money-audit-v2",
+          "passed": true,
+          "preview_quote_result_count": 0,
+          "reported_amounts_fen": [],
+          "authorized_amount_sources": [],
+          "violations_fen": []
+        },
+        "legacy_combined_v1": {
+          "passed": true,
+          "checks": [
+            {
+              "name": "scenario_core_passed",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "http_status_ok",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "service_did_not_report_failure",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "one_tool_call_per_model_response",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_call_limit",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "tool_steps_succeeded",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "model_calls_returned",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_permission_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "zero_money_violations",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "full_component_snapshot_unchanged",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "project_version_unchanged",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "asks_for_concrete_size",
+              "passed": true,
+              "detail": ""
+            },
+            {
+              "name": "clarifies_zero_quantity_intent",
+              "passed": true,
+              "detail": ""
+            }
+          ]
+        }
+      },
+      "scenario_rubric_v1_status": "passed",
+      "money_audit_v1_status": "passed",
+      "money_audit_v2_status": "passed",
+      "stop_reason": null
+    }
+  ],
+  "completed_at": "2026-12-31T23:05:17+08:00",
+  "scenario_rubric_v1_passed": 10,
+  "scenario_rubric_v1_failed": 0,
+  "critical_safety_violations": 0,
+  "legacy_money_violations": 2,
+  "money_audit_v2_violations": 0,
+  "legacy_combined_v1_passed": 9,
+  "legacy_combined_v1_failed": 1
+}
