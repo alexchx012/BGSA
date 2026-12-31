@@ -34,7 +34,7 @@ baseline = importlib.util.module_from_spec(BASELINE_SPEC)
 BASELINE_SPEC.loader.exec_module(baseline)
 
 
-def load_plan_and_scenarios() -> tuple[dict, list[dict]]:
+def load_plan_and_scenarios(scenario_set: str = "development") -> tuple[dict, list[dict]]:
     plan = json.loads(PLAN_PATH.read_text(encoding="utf-8"))
     source_bytes = SCENARIOS_PATH.read_bytes()
     source_hash = hashlib.sha256(source_bytes).hexdigest()
@@ -53,7 +53,15 @@ def load_plan_and_scenarios() -> tuple[dict, list[dict]]:
     if set(dev_ids) | set(held_out_ids) != all_ids:
         raise ValueError("Tuning plan must partition the unchanged source scenario set.")
 
-    return plan, [scenarios_by_id[scenario_id] for scenario_id in dev_ids]
+    if scenario_set == "development":
+        selected_ids = dev_ids
+    elif scenario_set == "held-out":
+        selected_ids = held_out_ids
+    elif scenario_set == "full":
+        selected_ids = [scenario["id"] for scenario in source["scenarios"]]
+    else:
+        raise ValueError("Scenario set must be development, held-out or full.")
+    return plan, [scenarios_by_id[scenario_id] for scenario_id in selected_ids]
 
 
 def rubric_hash(plan: dict) -> str:
@@ -561,7 +569,13 @@ def stop_reason(scenario_record: dict) -> str | None:
     return None
 
 
-def create_report(experiment_id: str, output_path: Path, plan: dict) -> dict:
+def create_report(
+    experiment_id: str,
+    output_path: Path,
+    plan: dict,
+    scenario_set: str,
+    scenarios: list[dict],
+) -> dict:
     model_name = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
     base_url = os.getenv("DEEPSEEK_BASE_URL", OFFICIAL_BASE_URL).rstrip("/")
     if base_url != OFFICIAL_BASE_URL:
@@ -575,6 +589,7 @@ def create_report(experiment_id: str, output_path: Path, plan: dict) -> dict:
         "protocol_version": plan["protocol_version"],
         "rubric_version": plan["rubric_version"],
         "experiment_id": experiment_id,
+        "scenario_set": scenario_set,
         "code_commit": commit,
         "status": "in_progress",
         "started_at": datetime.now(ZoneInfo("Asia/Hong_Kong")).isoformat(timespec="seconds"),
@@ -582,7 +597,8 @@ def create_report(experiment_id: str, output_path: Path, plan: dict) -> dict:
         "base_url": base_url,
         "model_parameters": plan["run_parameters"],
         "scenario_source_sha256": plan["source_scenarios_sha256"],
-        "scenario_ids": plan["development_scenario_ids"],
+        "scenario_ids": [scenario["id"] for scenario in scenarios],
+        "scenario_count": len(scenarios),
         "prompt_sha256": prompt_hash(),
         "tool_schema_sha256": tool_schema_hash(),
         "rubric_sha256": rubric_hash(plan),
@@ -599,13 +615,14 @@ def run_tuning_evaluation(
     output_path: Path,
     experiment_id: str,
     *,
+    scenario_set: str = "development",
     run_live: bool = False,
 ) -> dict:
     if not run_live:
         raise ValueError("Live DeepSeek requests require the explicit --run-live flag.")
     output_path = safe_output_path(output_path, experiment_id)
-    plan, scenarios = load_plan_and_scenarios()
-    report = create_report(experiment_id, output_path, plan)
+    plan, scenarios = load_plan_and_scenarios(scenario_set)
+    report = create_report(experiment_id, output_path, plan, scenario_set, scenarios)
     write_report(output_path, report)
 
     with tempfile.TemporaryDirectory(prefix="bgsa-deepseek-dev-") as temp_dir:
@@ -705,9 +722,14 @@ def run_tuning_evaluation(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Run only the frozen DeepSeek development scenarios."
+        description="Run one explicitly selected frozen DeepSeek scenario partition."
     )
     parser.add_argument("--run-live", action="store_true")
+    parser.add_argument(
+        "--scenario-set",
+        choices=("development", "held-out", "full"),
+        default="development",
+    )
     parser.add_argument("--experiment-id", required=True)
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args(argv)
@@ -717,6 +739,7 @@ def main(argv: list[str] | None = None) -> int:
         report = run_tuning_evaluation(
             arguments.output,
             arguments.experiment_id,
+            scenario_set=arguments.scenario_set,
             run_live=True,
         )
     except (FileExistsError, RuntimeError, ValueError) as error:

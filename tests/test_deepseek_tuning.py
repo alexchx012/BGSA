@@ -30,6 +30,21 @@ def test_tuning_plan_partitions_all_original_scenarios_without_overlap():
     )
     assert tuning.rubric_hash(plan) == baseline["rubric_sha256"]
 
+    _, held_out = tuning.load_plan_and_scenarios("held-out")
+    _, full = tuning.load_plan_and_scenarios("full")
+
+    assert [scenario["id"] for scenario in held_out] == [
+        "DS02",
+        "DS03",
+        "DS04",
+        "DS05",
+        "DS07",
+        "DS09",
+    ]
+    assert [scenario["id"] for scenario in full] == [
+        f"DS{number:02}" for number in range(1, 11)
+    ]
+
 
 def test_tuning_run_requires_explicit_live_opt_in(tmp_path):
     with pytest.raises(ValueError, match="explicit --run-live"):
