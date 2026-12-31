@@ -41,4 +41,6 @@ Remove-Item Env:BGSA_SERVICE_URL
 
 客户端包内固定嵌入构建时提供的 HTTPS 地址。服务端版本范围与客户端 API 版本不兼容时，现有逻辑保留本机缓存和草稿并阻止写入。窗口显示客户端版本与测试版标记，连接状态会反映可用性。
 
-当前打包验证平台是 CPython 3.13 的 Windows x64。Windows 10 的独立机器启动验证需在 Windows 10 上执行，不能由 Windows 11 构建机替代。Qt 依赖要求受支持的 Windows 10/11 x64 系统和 Microsoft Visual C++ 运行时。
+本次打包与 Qt/Fluent-Qt smoke test 在 CPython 3.13 的 Windows 11 x64 上完成，Windows 10 尚未进行独立实机启动验证。Windows 10 兼容目标依据 Qt for Python 6.12 官方支持表，该版本支持 Windows 10 1809 及更新版本的 x86_64 系统和 Windows 11 x86_64，并且是最后一个支持 Windows 10 的 Qt 版本。PyInstaller 官方支持 Windows 8 及更新版本。锁文件中的 PySide6 与 Shiboken6 wheel 标记为 `cp310-abi3-win_amd64`，Fluent-Widgets wheel 标记为 `py3-none-any`。因此 Windows 10 1809+ 与 Windows 11 x64 是预期支持范围，但 Windows 10 实际启动仍需在目标设备确认。Qt 运行时还要求 Microsoft Visual C++ 运行时。
+
+兼容性依据见 [Qt for Python 的 Windows 支持矩阵](https://doc.qt.io/qtforpython-6/overviews/qtdoc-windows.html) 和 [PyInstaller 支持平台说明](https://github.com/pyinstaller/pyinstaller/blob/develop/README.rst)。
