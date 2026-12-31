@@ -75,6 +75,7 @@ class WorkbenchWindow(QMainWindow):
         self.pages = QTabWidget()
         self.pages.addTab(self._build_project_page(), "项目概览")
         self.pages.addTab(self._build_bom_page(), "配件清单与规格")
+        self.pages.addTab(self._build_chat_page(), "AI 配置对话")
         self.pages.addTab(self._build_changes_page(), "配置变更记录")
         self.pages.addTab(self._build_quote_page(), "报价与历史")
         layout.addWidget(self.pages)
@@ -106,6 +107,24 @@ class WorkbenchWindow(QMainWindow):
         self.save_button.clicked.connect(self._save_project)
         layout.addWidget(self.save_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
+        return page
+
+    def _build_chat_page(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+        layout.addWidget(
+            QLabel("AI 只会提交明确的字段修改。缺项或数量范围不清时会先询问。")
+        )
+        self.chat_history = TextEdit()
+        self.chat_history.setReadOnly(True)
+        layout.addWidget(self.chat_history, 1)
+        self.chat_input = TextEdit()
+        self.chat_input.setPlaceholderText("描述你要补充或修改的配件信息")
+        self.chat_input.setMaximumHeight(110)
+        layout.addWidget(self.chat_input)
+        self.send_chat_button = PrimaryPushButton("发送消息")
+        self.send_chat_button.clicked.connect(self._send_chat_message)
+        layout.addWidget(self.send_chat_button, alignment=Qt.AlignmentFlag.AlignLeft)
         return page
 
     def _build_quote_page(self) -> QWidget:
@@ -269,6 +288,7 @@ class WorkbenchWindow(QMainWindow):
         self.preview_quote_button.setEnabled(self.workspace.current_project is not None)
         self.confirm_quote_button.setEnabled(False)
         self._show_bom(self.workspace.bom)
+        self._show_chat()
         self._refresh_changes()
         self._show_quotes()
         if self.workspace.current_project:
@@ -288,6 +308,7 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_project(project)
         self._show_bom(self.workspace.bom)
+        self._show_chat()
         self._refresh_changes()
         self._show_quotes()
         self.save_button.setEnabled(True)
@@ -324,6 +345,38 @@ class WorkbenchWindow(QMainWindow):
         self._show_bom(self.workspace.bom)
         self._show_quotes()
         self.statusBar().showMessage("配件清单已从服务端重新加载")
+
+    def _send_chat_message(self) -> None:
+        message = self.chat_input.toPlainText().strip()
+        if not message:
+            self.statusBar().showMessage("请先输入配置需求或修改内容")
+            return
+        try:
+            result = self.workspace.send_chat_message(message)
+        except ApiError as error:
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self.chat_input.clear()
+        self._refresh_projects()
+        self._show_chat()
+        self._show_project(self.workspace.current_project)
+        tool_count = len(result.get("tool_steps", []))
+        if result.get("failed"):
+            self.statusBar().showMessage("AI 服务未完成，消息和已提交变更已保存")
+        elif any(step["status"] == "failed" for step in result.get("tool_steps", [])):
+            self.statusBar().showMessage("部分工具操作未完成，已提交的变更仍保留")
+        else:
+            self.statusBar().showMessage(f"消息已保存，完成 {tool_count} 项工具操作")
+
+    def _show_chat(self) -> None:
+        if not hasattr(self, "chat_history"):
+            return
+        self.chat_history.setPlainText(
+            "\n\n".join(
+                f"{'你' if message['role'] == 'user' else 'AI'}\n{message['content']}"
+                for message in self.workspace.chat_messages
+            )
+        )
 
     def _save_production_count(self) -> None:
         try:
@@ -764,6 +817,8 @@ class WorkbenchWindow(QMainWindow):
 
 
 def _error_message(error: ApiError) -> str:
+    if error.code == "chat_operation_pending":
+        return "上一条消息的服务端结果尚未确认，请重试原消息后再继续。"
     if error.code == "trial_project_limit_reached":
         return "一次性试用模式仅允许创建一个配置项目。"
     if error.code == "project_creation_requires_access_key":

@@ -1,7 +1,7 @@
 from typing import Any
 from uuid import uuid4
 
-from bgsa.client.api import BgsaApiClient
+from bgsa.client.api import ApiError, BgsaApiClient
 from bgsa.client.credentials import SubjectCredentialStore
 
 
@@ -27,6 +27,8 @@ class ProjectWorkspace:
         self.quote_preview: dict[str, Any] | None = None
         self._quote_operation_id: str | None = None
         self._quote_step_id: str | None = None
+        self.chat_messages: list[dict[str, Any]] = []
+        self._pending_chat: tuple[str, str, str, str, int] | None = None
 
     def open(self, nickname: str | None = None, access_key: str | None = None) -> None:
         token = self.credentials.load()
@@ -48,6 +50,7 @@ class ProjectWorkspace:
         self.credentials.save(started["access_token"])
         self.subject = self.api.get_subject()
         self.current_project = None
+        self._pending_chat = None
         self.refresh_projects()
         if self.projects:
             self.select_project(self.projects[0]["project_id"])
@@ -84,11 +87,57 @@ class ProjectWorkspace:
             self.quote_preview = None
             self._quote_operation_id = None
             self._quote_step_id = None
+            self.chat_messages = []
         else:
             self.bom = self.api.get_bom(self.current_project["project_id"])
             self.current_project["version"] = self.bom["project_version"]
             self.reload_quotes()
+            self.reload_chat()
         return self.bom
+
+    def reload_chat(self) -> list[dict[str, Any]]:
+        if self.current_project is None:
+            self.chat_messages = []
+        else:
+            self.chat_messages = self.api.get_chat(self.current_project["project_id"])
+        return self.chat_messages
+
+    def send_chat_message(self, message: str) -> dict[str, Any]:
+        if self.current_project is None:
+            raise RuntimeError("No configuration project is selected")
+        if self._pending_chat is not None:
+            pending_project_id, pending_message, operation_id, step_id, expected_version = (
+                self._pending_chat
+            )
+            if (
+                message != pending_message
+                or self.current_project["project_id"] != pending_project_id
+            ):
+                raise ApiError(0, "chat_operation_pending")
+        else:
+            operation_id, step_id = str(uuid4()), str(uuid4())
+            expected_version = self.current_project["version"]
+            self._pending_chat = (
+                self.current_project["project_id"],
+                message,
+                operation_id,
+                step_id,
+                expected_version,
+            )
+        try:
+            result = self.api.send_chat_message(
+                self.current_project["project_id"],
+                message,
+                expected_version,
+                (operation_id, step_id),
+            )
+        except ApiError as error:
+            if error.status_code != 0:
+                self._pending_chat = None
+            raise
+        self._pending_chat = None
+        self.reload_current_project()
+        return result
 
     def reload_quotes(self) -> dict[str, Any]:
         if self.current_project is None:
