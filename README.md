@@ -70,4 +70,17 @@ npm test
 npm run build
 ```
 
+### 运行确定性回归与真实模型评估
+
+确定性回归矩阵位于 `docs/testing/regression-matrix.json`。它逐项映射到 #26 的 26 个场景，`pytest` 会验证矩阵中的场景编号和测试引用。完整 Python 测试不会调用外部模型。
+
+真实 DeepSeek 评估独立运行。先在本机被 Git 忽略的 `.env` 中配置 `DEEPSEEK_API_KEY`，以及可选的 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`。服务端脚本只接受官方 `https://api.deepseek.com` 地址，并按场景顺序运行十项；每项仍受服务端五次串行工具上限约束。
+
+```powershell
+uv run --env-file .env python scripts/run_deepseek_evaluation.py `
+  --output evaluation/results/deepseek-2026-12-31.json
+```
+
+结果以 UTF-8 JSON 保存，按场景检查结构化状态、权限违规和金额违规，并在每个场景后写入检查点。中断后可直接用同一命令继续；若需重试失败场景并保留旧尝试记录，添加 `--retry-failed`。`.env`、密钥和报告中的评估提示不得包含真实客户内容。
+
 回归覆盖管理员强制改密、密钥发放/暂停/撤销/轮换、主体封禁与数据保留、客户密钥会话、试用政策和项目额度、规则草稿验证与报价差异预览、发布和回退后的历史版本、标准报价阻塞/阶梯/历史版本、AI 对话历史恢复、工具写入版本与幂等、五次串行操作上限、故障时已提交变更保留，以及原生工作台报价与对话查看。管理台单测覆盖首登改密、密钥明文关闭后的清除行为和规则发布流程。

@@ -313,6 +313,25 @@ def diagnostic_error_code(value: Any) -> str:
     return "tool_operation_failed"
 
 
+def safe_validation_field_errors(error: ValidationError) -> list[dict[str, str]]:
+    error_codes = {
+        "extra_forbidden": "unsupported_field",
+        "greater_than": "positive_value_required",
+        "int_parsing": "integer_required",
+        "int_type": "integer_required",
+        "string_pattern_mismatch": "text_format_invalid",
+        "string_too_short": "text_required",
+        "string_type": "text_required",
+    }
+    return [
+        {
+            "field": ".".join(str(part) for part in item["loc"]),
+            "error": error_codes.get(item["type"], "invalid_value"),
+        }
+        for item in error.errors()
+    ]
+
+
 def delete_project_data(session: Session, project_id: str) -> None:
     session.execute(delete(AdminDiagnostic).where(AdminDiagnostic.project_id == project_id))
     session.execute(
@@ -1550,8 +1569,11 @@ def create_app(
                 )
                 tool_write_count += 1
                 return saved, True
-            except ValidationError:
-                return {"error": "invalid_component_specification"}, False
+            except ValidationError as error:
+                return {
+                    "error": "invalid_component_specification",
+                    "field_errors": safe_validation_field_errors(error),
+                }, False
             except HTTPException as error:
                 return {"error": error.detail}, False
 

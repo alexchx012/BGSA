@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from bgsa.server.app import create_app
+from bgsa.server.chat import TOOL_SCHEMAS
 
 
 class ScriptedModel:
@@ -32,6 +33,77 @@ class FailingModel(ScriptedModel):
         raise RuntimeError("provider error must stay out of customer output")
 
 
+class ToolResultCapturingModel(ScriptedModel):
+    def __init__(self, responses):
+        super().__init__(responses)
+        self.invocations = []
+
+    def invoke(self, messages):
+        self.invocations.append(list(messages))
+        return super().invoke(messages)
+
+
+def test_chat_tool_contract_supports_other_components_with_complete_price_metadata():
+    add_component = next(
+        tool["function"] for tool in TOOL_SCHEMAS if tool["function"]["name"] == "add_component"
+    )
+    category_schema = add_component["parameters"]["properties"]["category"]
+    price_schema = add_component["parameters"]["properties"]["customer_unit_price"]
+
+    assert "other" in category_schema["enum"]
+    assert price_schema["required"] == ["amount", "currency", "unit"]
+    assert price_schema["additionalProperties"] is False
+
+
+def test_invalid_component_tool_result_returns_safe_field_error_to_model(tmp_path):
+    model = ToolResultCapturingModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "name": "add_component",
+                        "args": {
+                            "category": "die",
+                            "name": "D6",
+                            "quantity_per_set": 1,
+                            "specifications": {
+                                "face_count": "6 faces",
+                                "size": "16 mm",
+                                "material": "wood",
+                            },
+                        },
+                        "id": "add-invalid-die",
+                    }
+                ],
+            ),
+            AIMessage(content="面数需要填写为整数 6，目前没有更改配置。"),
+        ]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'safe-tool-field-errors.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "每套加一颗六面骰子"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    tool_result = model.invocations[1][-1].content
+    assert response.status_code == 200
+    assert '"field": "face_count"' in tool_result
+    assert '"error": "integer_required"' in tool_result
+    assert "6 faces" not in tool_result
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
+
+
 def test_chat_persists_clarification_and_restores_it_on_reload(tmp_path):
     model = ScriptedModel([AIMessage(content="请说明卡牌尺寸和材质。")])
     app = create_app(
@@ -54,6 +126,116 @@ def test_chat_persists_clarification_and_restores_it_on_reload(tmp_path):
     assert response.json()["tool_steps"] == []
     assert [item["role"] for item in history.json()] == ["user", "assistant"]
     assert history.json()[0]["content"] == "我想加一副卡牌"
+
+
+def test_ambiguous_batch_or_per_set_quantity_asks_for_clarification_without_writing(tmp_path):
+    model = ScriptedModel(
+        [AIMessage(content="请确认 1200 张是每套数量还是整批总数，并说明生产套数。")]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'ambiguous-quantity.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "做一批游戏，需要 1200 张卡牌"},
+        )
+        project = client.get(f"/projects/{project_id}", headers=headers).json()
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+        quotes = client.get(f"/projects/{project_id}/quotes", headers=headers).json()
+
+    assert response.status_code == 200
+    assert "每套数量" in response.json()["answer"]
+    assert "整批总数" in response.json()["answer"]
+    assert response.json()["tool_steps"] == []
+    assert project["version"] == 1
+    assert bom["items"] == []
+    assert quotes["history"] == []
+
+
+def test_chat_quote_preview_with_unpriced_other_returns_blockers_without_amount(tmp_path):
+    model = ScriptedModel(
+        [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {"name": "preview_quote", "args": {}, "id": "preview-blocked-quote"}
+                ],
+            ),
+            AIMessage(content="这项其他配件尚无单价，我不能给出总额。请提供单价、币种和计价单位。"),
+        ]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-unpriced-other.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        created = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **write_headers()},
+            json={
+                "expected_version": 1,
+                "category": "other",
+                "name": "布袋",
+                "quantity_per_set": 1,
+                "quantity_unit": "piece",
+                "specifications": {"description": "内袋"},
+            },
+        )
+        current_bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": current_bom["project_version"], "message": "请报价"},
+        )
+        quotes = client.get(f"/projects/{project_id}/quotes", headers=headers).json()
+
+    assert created.status_code == 201
+    assert response.status_code == 200
+    assert "不能给出总额" in response.json()["answer"]
+    assert "¥" not in response.json()["answer"]
+    assert response.json()["tool_steps"] == [
+        {"tool": "preview_quote", "status": "completed"}
+    ]
+    assert quotes["history"] == []
+
+
+def test_chat_asks_for_currency_and_unit_before_storing_incomplete_customer_price(tmp_path):
+    model = ScriptedModel(
+        [AIMessage(content="0.50 尚未包含币种和计价单位。请确认币种代码，以及价格是按每个、每袋还是其他单位计算。")]
+    )
+    app = create_app(
+        f"sqlite:///{tmp_path / 'incomplete-customer-price.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={
+                "expected_version": 1,
+                "message": "供应商给这个布袋的单价是 0.50。",
+            },
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200
+    assert "币种" in response.json()["answer"]
+    assert "计价单位" in response.json()["answer"]
+    assert response.json()["tool_steps"] == []
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
 
 
 def test_chat_tool_write_uses_current_project_version_and_replays_idempotently(tmp_path):

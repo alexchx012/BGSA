@@ -20,19 +20,42 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "add_component",
-            "description": "添加一个明确描述的标准配件。信息有歧义时先追问，不要猜规格或数量口径。",
+            "description": "添加一个明确描述的标准配件或目录外配件。信息有歧义时先追问，不要猜规格、价格或数量口径。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "category": {
                         "type": "string",
-                        "enum": ["card", "die", "wooden_piece", "game_board", "box", "rulebook"],
+                        "enum": ["card", "die", "wooden_piece", "game_board", "box", "rulebook", "other"],
                     },
                     "name": {"type": "string"},
                     "quantity_per_set": {"type": "integer", "minimum": 1},
-                    "quantity_unit": {"type": "string", "enum": ["piece", "dozen"]},
-                    "specifications": {"type": "object"},
+                    "quantity_unit": {
+                        "type": "string",
+                        "description": "规范单套数量单位，例如 piece、dozen、bag 或 set。",
+                    },
+                    "specifications": {
+                        "type": "object",
+                        "description": "只填写所选类别的固定键：card 为 size/material/finish 字符串；die 为 face_count 正整数、size/material 字符串；wooden_piece 为 shape/size/color 字符串；game_board 为 size/thickness/fold_type 字符串；box 为 size/box_type/material 字符串；rulebook 为 size 字符串、page_count 正整数、binding 字符串；other 仅为 size/description 字符串。die.face_count 必须是 JSON 整数，例如 6。",
+                    },
                     "unpriced_attributes": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "customer_unit_price": {
+                        "type": "object",
+                        "properties": {
+                            "amount": {"type": "number", "exclusiveMinimum": 0},
+                            "currency": {
+                                "type": "string",
+                                "pattern": "^[A-Z]{3}$",
+                                "description": "客户明确给出的 ISO 4217 三位币种代码。",
+                            },
+                            "unit": {
+                                "type": "string",
+                                "description": "客户单价所对应的明确数量单位。",
+                            },
+                        },
+                        "required": ["amount", "currency", "unit"],
+                        "additionalProperties": False,
+                    },
                 },
                 "required": ["category", "name", "quantity_per_set", "specifications"],
                 "additionalProperties": False,
@@ -50,9 +73,22 @@ TOOL_SCHEMAS = [
                     "entry_id": {"type": "string"},
                     "name": {"type": "string"},
                     "quantity_per_set": {"type": "integer", "minimum": 1},
-                    "quantity_unit": {"type": "string", "enum": ["piece", "dozen"]},
+                    "quantity_unit": {
+                        "type": "string",
+                        "description": "规范单套数量单位，例如 piece、dozen、bag 或 set。",
+                    },
                     "specifications": {"type": "object"},
                     "unpriced_attributes": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "customer_unit_price": {
+                        "type": "object",
+                        "properties": {
+                            "amount": {"type": "number", "exclusiveMinimum": 0},
+                            "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+                            "unit": {"type": "string"},
+                        },
+                        "required": ["amount", "currency", "unit"],
+                        "additionalProperties": False,
+                    },
                 },
                 "required": ["entry_id"],
                 "additionalProperties": False,
@@ -85,7 +121,10 @@ TOOL_SCHEMAS = [
 TOOL_NAMES = {tool["function"]["name"] for tool in TOOL_SCHEMAS}
 
 SYSTEM_PROMPT = """你是 BGSA 桌游配置助手。根据客户的自然语言逐步补全或修改当前项目。
+每轮模型回复最多提出一个工具调用；等待该调用的服务端结果后再提出下一工具调用。不要并行提出多个工具调用。
 缺少报价阻塞规格、条目目标不明确、数量范围或单位含糊时，先用普通文字提出具体问题，不要调用写工具猜测。
+目录外配件使用 category=other，不套用卡牌、盒子等标准类别的字段或报价规则，使用客户给出的实际名称、数量单位和描述。
+客户单价缺少币种或计价单位时，先询问缺失信息；不要把金额写成未计价属性或填入客户单价字段，也不要自行补币种和单位。
 写入只针对客户明确提及的目标字段。同类多个条目必须先确定目标条目。固定单位“一打”可规范为 12 个。
 金额只引用 preview_quote 工具返回的确定性报价结果。不要编造价格，不要显示模型内部思考。
 每个请求最多执行五次串行工具操作。说明哪些变更已提交、哪些操作失败，以及需要客户补充什么信息。"""

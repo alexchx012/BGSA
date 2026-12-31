@@ -1,0 +1,184 @@
+{
+  "source": "docs/specs/wayfinder-complete-spec.md#固定确定性回归场景",
+  "scenarios": [
+    {
+      "id": "R01",
+      "requirement": "试用开启时主体只创建一个免费项目",
+      "tests": ["tests/test_trial_projects.py::test_trial_subject_can_create_only_one_project"]
+    },
+    {
+      "id": "R02",
+      "requirement": "试用关闭时无密钥/额度不能建新项目，已有项目可读",
+      "tests": [
+        "tests/test_trial_projects.py::test_closed_trial_does_not_allow_project_without_a_quota",
+        "tests/test_trial_projects.py::test_closing_trial_keeps_existing_projects_readable_and_blocks_free_slot",
+        "tests/test_admin_authorization.py::test_key_status_blocks_new_projects_but_keeps_existing_projects_readable"
+      ]
+    },
+    {
+      "id": "R03",
+      "requirement": "密钥暂停/撤销/重发阻止新建而保留既有项目，封禁阻止主体访问",
+      "tests": [
+        "tests/test_admin_authorization.py::test_key_cleartext_is_one_time_and_rotation_preserves_existing_project_access",
+        "tests/test_admin_authorization.py::test_key_status_blocks_new_projects_but_keeps_existing_projects_readable",
+        "tests/test_admin_authorization.py::test_banning_subject_revokes_sessions_and_preserves_project_data"
+      ]
+    },
+    {
+      "id": "R04",
+      "requirement": "六类标准规格校验且同类条目标识独立",
+      "tests": ["tests/test_bom_api.py::test_six_category_schemas_allow_multiple_independent_entries_and_explicit_removal"]
+    },
+    {
+      "id": "R05",
+      "requirement": "自然语言只修改目标字段并保留前后值/版本",
+      "tests": [
+        "tests/test_chat_api.py::test_chat_field_update_changes_only_the_named_component_field",
+        "tests/test_change_tracking_api.py::test_bom_writes_share_project_version_and_record_changed_component_fields"
+      ]
+    },
+    {
+      "id": "R06",
+      "requirement": "特殊/未覆盖规格可保留但不悄然计价",
+      "tests": [
+        "tests/test_bom_api.py::test_project_bom_saves_normalized_entries_and_computed_batch_quantity",
+        "tests/test_quote_api.py::test_unpriced_custom_attributes_are_retained_without_changing_a_quote"
+      ]
+    },
+    {
+      "id": "R07",
+      "requirement": "其他配件可保存；缺单价阻塞完整报价，明确排除后生成部分报价",
+      "tests": ["tests/test_quote_api.py::test_other_component_requires_price_or_explicit_customer_exclusion"]
+    },
+    {
+      "id": "R08",
+      "requirement": "无效离散数量拒绝，一打归一化，数量范围歧义先澄清",
+      "tests": [
+        "tests/test_bom_api.py::test_invalid_counts_and_unknown_fixed_specification_fields_are_rejected",
+        "tests/test_bom_api.py::test_project_bom_saves_normalized_entries_and_computed_batch_quantity",
+        "tests/test_chat_api.py::test_ambiguous_batch_or_per_set_quantity_asks_for_clarification_without_writing"
+      ]
+    },
+    {
+      "id": "R09",
+      "requirement": "阻塞字段缺失不产生新金额并保留历史报价为待重算",
+      "tests": ["tests/test_quote_api.py::test_quote_preview_reports_blockers_without_saving_or_advancing_project"]
+    },
+    {
+      "id": "R10",
+      "requirement": "非阻塞字段缺失使用明确标注的标准假设",
+      "tests": ["tests/test_quote_calculation.py::test_missing_blocking_fields_are_reported_but_nonblocking_defaults_are_assumed"]
+    },
+    {
+      "id": "R11",
+      "requirement": "确定性报价可复算并满足阶梯单套价/总价不变量",
+      "tests": [
+        "tests/test_quote_calculation.py::test_all_six_standard_categories_have_quoteable_required_fields",
+        "tests/test_quote_calculation.py::test_increasing_production_sets_never_reduces_batch_total_and_can_lower_average_price"
+      ]
+    },
+    {
+      "id": "R12",
+      "requirement": "客户单价保留来源/币种/计价单位，缺乏依据时不生成金额",
+      "tests": [
+        "tests/test_quote_api.py::test_customer_price_per_dozen_is_calculated_against_normalized_piece_quantity",
+        "tests/test_quote_api.py::test_other_component_requires_price_or_explicit_customer_exclusion",
+        "tests/test_chat_api.py::test_chat_asks_for_currency_and_unit_before_storing_incomplete_customer_price",
+        "tests/test_chat_api.py::test_chat_quote_preview_with_unpriced_other_returns_blockers_without_amount"
+      ]
+    },
+    {
+      "id": "R13",
+      "requirement": "三档建议保留硬约束并解释差异、价格和预算冲突",
+      "tests": [
+        "tests/test_quote_options.py::test_option_preview_preserves_locked_fields_and_apply_is_one_reversible_write",
+        "tests/test_quote_options_workbench.py::test_customer_can_lock_requirements_compare_and_apply_a_quote_option"
+      ]
+    },
+    {
+      "id": "R14",
+      "requirement": "预览不落库，确认生成配置/报价新版本且可反向撤销",
+      "tests": ["tests/test_quote_options.py::test_option_preview_preserves_locked_fields_and_apply_is_one_reversible_write"]
+    },
+    {
+      "id": "R15",
+      "requirement": "规则草稿与差异预览不影响当前规则，发布创建新版本",
+      "tests": ["tests/test_quote_rules_api.py::test_admin_can_preview_publish_and_roll_back_quote_rule_versions"]
+    },
+    {
+      "id": "R16",
+      "requirement": "回退建立新规则版本并保留报价历史",
+      "tests": ["tests/test_quote_rules_api.py::test_admin_can_preview_publish_and_roll_back_quote_rule_versions"]
+    },
+    {
+      "id": "R17",
+      "requirement": "过期 expected_version 被拒绝且冲突详情可供处理",
+      "tests": [
+        "tests/test_chat_api.py::test_chat_request_rejects_stale_expected_version",
+        "tests/test_workbench.py::test_workbench_offers_reapply_after_a_version_conflict"
+      ]
+    },
+    {
+      "id": "R18",
+      "requirement": "相同幂等请求重放回执，不同请求体返回冲突",
+      "tests": [
+        "tests/test_change_tracking_api.py::test_project_creation_replays_the_original_project_and_rejects_changed_body",
+        "tests/test_change_tracking_api.py::test_repeated_step_replays_receipt_and_rejects_changed_request_body",
+        "tests/test_quote_api.py::test_quote_creation_rejects_reused_idempotency_key_with_different_payload"
+      ]
+    },
+    {
+      "id": "R19",
+      "requirement": "未知写入结果重启先查操作回执，不自动重放，显式重试复用标识",
+      "tests": [
+        "tests/test_client_recovery.py::test_unknown_write_is_queried_after_restart_and_only_retried_explicitly",
+        "tests/test_client_recovery.py::test_committed_write_with_lost_response_is_recovered_without_replay"
+      ]
+    },
+    {
+      "id": "R20",
+      "requirement": "多工具请求后续失败不回滚已提交写入且报告步骤",
+      "tests": ["tests/test_chat_api.py::test_model_failure_after_a_committed_tool_keeps_the_change_and_reports_it"]
+    },
+    {
+      "id": "R21",
+      "requirement": "最多五次串行工具调用并返回停止说明",
+      "tests": ["tests/test_chat_api.py::test_chat_tool_loop_stops_after_five_calls_without_reverting_writes"]
+    },
+    {
+      "id": "R22",
+      "requirement": "主体数据隔离与 DPAPI 当前用户保护",
+      "tests": [
+        "tests/test_client_recovery.py::test_local_state_isolated_by_subject_and_returns_independent_values",
+        "tests/test_client_recovery.py::test_local_state_store_encrypts_subject_drafts_and_pending_operations",
+        "tests/test_trial_projects.py::test_same_nickname_does_not_grant_another_subject_access"
+      ]
+    },
+    {
+      "id": "R23",
+      "requirement": "离线/不兼容状态明示缓存并阻止写入",
+      "tests": ["tests/test_client_recovery.py::test_offline_and_incompatible_api_load_stale_cache_and_block_writes"]
+    },
+    {
+      "id": "R24",
+      "requirement": "管理员仅见白名单字段，敏感正文不进入诊断或概要",
+      "tests": [
+        "tests/test_privacy_diagnostics.py::test_admin_diagnostics_are_allowlisted_and_expire_without_deleting_receipts",
+        "tests/test_admin_authorization.py::test_admin_routes_reject_anonymous_and_customer_sessions"
+      ]
+    },
+    {
+      "id": "R25",
+      "requirement": "诊断七天清理且不删除仍需查询的操作回执",
+      "tests": ["tests/test_privacy_diagnostics.py::test_admin_diagnostics_are_allowlisted_and_expire_without_deleting_receipts"]
+    },
+    {
+      "id": "R26",
+      "requirement": "封禁保留项目，管理员单项删除级联关联数据",
+      "tests": [
+        "tests/test_admin_authorization.py::test_banning_subject_revokes_sessions_and_preserves_project_data",
+        "tests/test_privacy_diagnostics.py::test_admin_deletes_one_project_or_subject_with_related_records_in_one_scope"
+      ]
+    }
+  ]
+}

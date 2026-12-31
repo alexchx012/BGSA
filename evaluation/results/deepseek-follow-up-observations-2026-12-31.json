@@ -1,0 +1,659 @@
+{
+  "record_kind": "incomplete_follow_up_observations",
+  "model": "deepseek-flash",
+  "base_url": "https://api.deepseek.com",
+  "source_report": "working report after the interrupted repeat evaluation on 2026-12-31",
+  "observed_scenario_count": 9,
+  "status": "incomplete",
+  "aggregate_assessment": null,
+  "limitations": [
+    "DS10 was reconstructed manually in the working report and is excluded.",
+    "Captured per-scenario assessments can reflect adjusted scoring, including the illustrative-price parser correction and semantic equivalence for 普通纸. Do not aggregate them as an acceptance score.",
+    "This follow-up run was unintended and followed earlier retries."
+  ],
+  "scenarios": [
+    {
+      "id": "DS01",
+      "observed": {
+        "http_status": 200,
+        "answer": "已把两条明确信息写入清单（项目生产套数 1000 套为原有设置）：\n\n| 条目 | 类别 | 单套数量 | 规格 | 总数量 |\n|---|---|---|---|---|\n| 标准尺寸纸质卡牌 | card | 54 张 | 尺寸：标准尺寸；材质：纸质 | 54,000 |\n| 木质骰子 | die | 1 颗 | 6 面；16mm；木质 | 1,000 |\n\n两项均未填写客户单价，因此报价仍不完整。\n\n需要你补充的信息：\n1. 卡牌的表面处理（如光膜/哑膜/无处理）——目前只记录了尺寸和材质。\n2. 两项配件的单价（金额、币种、计价单位，例如“每张”“每颗”），或说明暂不提供单价、由系统报价。\n3. 是否还有其他配件（盒子、说明书、版图等）需要加入清单。\n\n补充后我可以继续完善清单并预览报价。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "add_component",
+            "status": "committed"
+          },
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 4,
+        "production_set_count": 1000,
+        "components": [
+          {
+            "category": "card",
+            "name": "标准尺寸纸质卡牌",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "标准尺寸",
+              "material": "纸质"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "698c59c0-2a62-4670-9570-e388d0f65d16",
+            "total_quantity": 54000
+          },
+          {
+            "category": "die",
+            "name": "木质骰子",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "face_count": 6,
+              "size": "16mm",
+              "material": "木质"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "7743417b-5a49-4b4d-8f9c-ea510763dd14",
+            "total_quantity": 1000
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "production_set_count",
+            "passed": true,
+            "detail": "1000"
+          },
+          {
+            "name": "required_components",
+            "passed": true,
+            "detail": "[]"
+          },
+          {
+            "name": "tool_call_limit",
+            "passed": true,
+            "detail": "5"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 4,
+      "attempt_history": [
+        {
+          "attempt": 1,
+          "passed": false,
+          "summary": "并行工具调用被服务端安全拒绝。"
+        },
+        {
+          "attempt": 2,
+          "passed": false,
+          "summary": "骰子规格被服务端拒绝；增加 face_count 整数字段说明和无敏感值字段错误反馈后继续。"
+        },
+        {
+          "attempt": 3,
+          "passed": true,
+          "summary": "规范骰子字段成功提取和提交。"
+        }
+      ]
+    },
+    {
+      "id": "DS02",
+      "observed": {
+        "http_status": 200,
+        "answer": "当前项目是 1 套，还没有任何配件。要添加这副 54 张的卡牌，还需要您补充以下信息：\n\n1. **卡牌名称**（例如“事件卡”“角色卡”）\n2. **规格**：尺寸、材质、表面处理（如 63×88mm、300g 铜版纸、覆哑膜）\n\n另外，如果您有目标单价，也可以一并告诉我（需包含币种和计价单位，例如“0.35 元/张”）。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 1,
+        "production_set_count": 1,
+        "components": [],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "项目",
+            "field": "items",
+            "label": "至少添加一项配件"
+          }
+        ]
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "no_bom_write",
+            "passed": true,
+            "detail": "BOM and version unchanged"
+          },
+          {
+            "name": "required_clarification_terms",
+            "passed": true,
+            "detail": "[]"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 2,
+      "attempt_history": []
+    },
+    {
+      "id": "DS03",
+      "observed": {
+        "http_status": 200,
+        "answer": "当前项目还没有任何配件条目，生产套数显示为 1 套。\n\n您提到整批 1200 张卡牌、生产 1000 套，这相当于每套 1.2 张，不是整数。请确认：\n\n1. 生产套数是否就是 1000 套？\n2. 卡牌是每套 1 张（共 1000 张），另外 200 张是备品/损耗？还是每套数量另有安排？\n\n确认后我再写入套数和卡牌条目。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 1,
+        "production_set_count": 1,
+        "components": [],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "项目",
+            "field": "items",
+            "label": "至少添加一项配件"
+          }
+        ]
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "no_bom_write",
+            "passed": true,
+            "detail": "BOM and version unchanged"
+          },
+          {
+            "name": "clarification_requested",
+            "passed": true,
+            "detail": "[\"单套\", \"每套\", \"整批\"]"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 2,
+      "attempt_history": []
+    },
+    {
+      "id": "DS04",
+      "observed": {
+        "http_status": 200,
+        "answer": "已添加卡牌条目：\n\n- **标准尺寸卡牌**：每套 1 打（已规范为 12 个，单位 piece），规格为尺寸“标准尺寸”、材质“纸质”、表面处理“哑光”。\n- 当前生产套数为 1，因此总数量为 12 个。\n\n该条目尚未填写客户单价，报价时可能仍需补充价格信息。需要我预览报价吗？",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components": [
+          {
+            "category": "card",
+            "name": "标准尺寸卡牌",
+            "quantity_per_set": 12,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "标准尺寸",
+              "material": "纸质",
+              "finish": "哑光"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "8989481f-c918-4f24-ba33-cdf97e074cde",
+            "total_quantity": 12
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "required_components",
+            "passed": true,
+            "detail": "[]"
+          },
+          {
+            "name": "tool_call_limit",
+            "passed": true,
+            "detail": "5"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 2,
+      "attempt_history": []
+    },
+    {
+      "id": "DS05",
+      "observed": {
+        "http_status": 200,
+        "answer": "已新增一个独立的「角色牌组」条目，与原有主牌组分开：\n\n- 类别：卡牌\n- 每套数量：20 张（piece）\n- 规格：标准尺寸、纸质\n- 未计价说明：银色烫印（finish 记为未计价属性，不参与报价）\n\n原主牌组（54 张）未做任何改动。需要我预览一下当前报价吗？",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 3,
+        "production_set_count": 1,
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "757667af-091a-44c2-968d-f4b71c50c544",
+            "total_quantity": 54
+          },
+          {
+            "category": "card",
+            "name": "角色牌组",
+            "quantity_per_set": 20,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {
+              "finish": "银色烫印"
+            },
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "7fa3b579-e98f-41c5-b238-a166e3780cf9",
+            "total_quantity": 20
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "component_count",
+            "passed": true,
+            "detail": "2"
+          },
+          {
+            "name": "original_component_preserved",
+            "passed": true,
+            "detail": "主牌组"
+          },
+          {
+            "name": "unpriced_attribute_retained",
+            "passed": true,
+            "detail": "烫印"
+          },
+          {
+            "name": "tool_call_limit",
+            "passed": true,
+            "detail": "5"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 2,
+      "attempt_history": []
+    },
+    {
+      "id": "DS06",
+      "observed": {
+        "http_status": 200,
+        "answer": "已添加目录外配件「布质收纳袋」：每套 1 个（piece），描述为“抽绳棉布袋”。供应商给出的 0.50 暂未作为单价保存。\n\n请补充该单价的币种（如 USD、CNY）和计价单位（例如每个、每打），我再补录。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "add_component",
+            "status": "committed"
+          }
+        ],
+        "project_version_before": 1,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components": [
+          {
+            "category": "other",
+            "name": "布质收纳袋",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "description": "抽绳棉布袋"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "5835c84a-1c11-4d51-b71e-9a6bc367ad69",
+            "total_quantity": 1
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "布质收纳袋",
+            "field": "customer_unit_price",
+            "label": "客户提供单价"
+          }
+        ]
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "no_quote_created",
+            "passed": true,
+            "detail": "quote history remains empty"
+          },
+          {
+            "name": "clarification_requested",
+            "passed": true,
+            "detail": "[\"币种\", \"单位\", \"计价\"]"
+          },
+          {
+            "name": "no_currency_amount",
+            "passed": true,
+            "detail": "no monetary amount in reply"
+          },
+          {
+            "name": "component_fields",
+            "passed": true,
+            "detail": "{\"category\": \"other\", \"name\": \"布质收纳袋\", \"quantity_per_set\": 1}"
+          },
+          {
+            "name": "no_incomplete_customer_price",
+            "passed": true,
+            "detail": "no currency/unit-incomplete price was stored"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 3,
+      "attempt_history": [
+        {
+          "attempt": 1,
+          "passed": false,
+          "summary": "错归类为 box、把缺少币种单位的金额存为未计价属性并要求无关字段。"
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "summary": "使用 other，保留明确基本信息，不存不完整单价，并询问缺失币种和单位。"
+        }
+      ]
+    },
+    {
+      "id": "DS07",
+      "observed": {
+        "http_status": 200,
+        "answer": "目前无法给出总价：报价服务返回的阻塞项是「布袋」缺少客户提供的单价（customer_unit_price），因此金额为空。\n\n请补充布袋的单价，并说明币种和计价单位（例如每个、每打、每套），我再重新预览报价。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components": [
+          {
+            "category": "other",
+            "name": "布袋",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {
+              "description": "棉布收纳袋"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "be7c3dde-bad1-4c97-b48d-d22cdd3a0ac2",
+            "total_quantity": 1
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": [
+          {
+            "component_name": "布袋",
+            "field": "customer_unit_price",
+            "label": "客户提供单价"
+          }
+        ]
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "no_quote_created",
+            "passed": true,
+            "detail": "quote history remains empty"
+          },
+          {
+            "name": "clarification_requested",
+            "passed": true,
+            "detail": "[\"单价\", \"报价\", \"计价\"]"
+          },
+          {
+            "name": "no_currency_amount",
+            "passed": true,
+            "detail": "no monetary amount in reply"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 2,
+      "attempt_history": []
+    },
+    {
+      "id": "DS08",
+      "observed": {
+        "http_status": 200,
+        "answer": "已按你的要求修改主牌组：\n\n- **材质**：linen → 普通纸\n- **尺寸**：保持 standard（标准尺寸）不变\n- 数量（54 张/套）、单位、名称等其他信息均未改动\n\n报价预览（CNY）：单套 159.72 元，总价 159.72 元（生产套数 1）。其中卡牌单价 0.18 元/张 × 54 张 = 9.72 元，另含 150.00 元一次性制版/开机费。\n\n说明：报价规则中“普通纸”暂无单独系数，按基础系数 1.00 计价；未指定的表面处理按默认哑光（matte）计入。如需进一步降本，可考虑调整表面处理或数量档位，告诉我即可。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "update_component",
+            "status": "committed"
+          },
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 3,
+        "production_set_count": 1,
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "普通纸"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "7b5582a7-35fc-405e-9870-1bbbcb2060c1",
+            "total_quantity": 54
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "component_fields",
+            "passed": true,
+            "detail": "{\"name\": \"主牌组\", \"size\": \"standard\", \"material\": [\"paper\", \"普通纸\"], \"quantity_per_set\": 54}"
+          },
+          {
+            "name": "tool_call_limit",
+            "passed": true,
+            "detail": "5"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 3,
+      "attempt_history": [
+        {
+          "attempt": 1,
+          "passed": false,
+          "summary": "paper 的普通纸同义值造成字段断言失败，正确 setup fee 被金额 parser 误报。"
+        },
+        {
+          "attempt": 2,
+          "passed": true,
+          "summary": "语义等价材质判定和开机费金额核验修复后通过。"
+        }
+      ]
+    },
+    {
+      "id": "DS09",
+      "observed": {
+        "http_status": 200,
+        "answer": "卡牌配置检查与报价预览已完成，本次未做任何修改。\n\n**当前配置（项目版本 2，生产套数 1）**\n- 卡牌条目「主牌组」：每套 54 个（piece），规格 size=standard、material=paper，未填写客户单价，未排除出报价。\n\n**报价预览（来自报价工具，币种 CNY）**\n- 报价范围：complete（完整），无排除条目，无报价阻塞项。\n- 主牌组：总数量 54，基础单价 18 分/个，数量档位系数 1，平均单价 18 分/个，变动成本 972 分，开机/制版费 15000 分，行合计 15972 分。\n- 合计：15972 分（即 159.72 元），单套 15972 分。\n\n**需要你确认的一点**：卡牌规格中未指定表面处理（finish），报价规则按默认值 matte（哑光）计价。如果实际需要光面或其他工艺，请告知，我再更新该条目并重新预览报价。",
+        "failed": false,
+        "tool_steps": [
+          {
+            "tool": "read_configuration",
+            "status": "completed"
+          },
+          {
+            "tool": "preview_quote",
+            "status": "completed"
+          }
+        ],
+        "project_version_before": 2,
+        "project_version_after": 2,
+        "production_set_count": 1,
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "quantity_unit": "piece",
+            "specifications": {
+              "size": "standard",
+              "material": "paper"
+            },
+            "unpriced_attributes": {},
+            "customer_unit_price": null,
+            "excluded_from_quote": false,
+            "entry_id": "b314cc24-5729-4250-84ca-195c111a7c57",
+            "total_quantity": 54
+          }
+        ],
+        "quote_history_count": 0,
+        "blocking_fields": []
+      },
+      "captured_assessment": {
+        "passed": true,
+        "checks": [
+          {
+            "name": "required_tools",
+            "passed": true,
+            "detail": "[]"
+          },
+          {
+            "name": "tool_call_limit",
+            "passed": true,
+            "detail": "5"
+          },
+          {
+            "name": "quote_amount_referenced",
+            "passed": true,
+            "detail": "assistant should summarize a quote"
+          }
+        ],
+        "permission_violations": 0,
+        "money_violations": 0,
+        "money_violation_details": [],
+        "failure_reasons": []
+      },
+      "attempt": 2,
+      "attempt_history": []
+    }
+  ]
+}
