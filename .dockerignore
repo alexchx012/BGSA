@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+AGENTS.md
+build
+dist
+*.pyc
+__pycache__
+.venv
+admin-web/node_modules
+evaluation
+prototypes
+tests
