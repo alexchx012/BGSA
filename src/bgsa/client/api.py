@@ -105,6 +105,48 @@ class BgsaApiClient:
             (operation_id, step_id),
         )
 
+    def preview_quote_options(
+        self,
+        project_id: str,
+        expected_version: int,
+        hard_constraints: dict[str, dict[str, Any]],
+        budget_total_fen: int | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/projects/{project_id}/quote-options/preview",
+            {
+                "expected_version": expected_version,
+                "hard_constraints": hard_constraints,
+                "budget_total_fen": budget_total_fen,
+            },
+        )
+
+    def apply_quote_option(
+        self,
+        project_id: str,
+        level: str,
+        rule_version: str,
+        expected_version: int,
+        hard_constraints: dict[str, dict[str, Any]],
+        budget_total_fen: int | None,
+        accept_budget_conflict: bool,
+        operation_id: str,
+        step_id: str,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            f"/projects/{project_id}/quote-options/{level}/apply",
+            {
+                "rule_version": rule_version,
+                "expected_version": expected_version,
+                "hard_constraints": hard_constraints,
+                "budget_total_fen": budget_total_fen,
+                "accept_budget_conflict": accept_budget_conflict,
+            },
+            (operation_id, step_id),
+        )
+
     def update_bom(
         self,
         project_id: str,
