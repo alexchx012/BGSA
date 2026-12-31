@@ -5,7 +5,7 @@ from bgsa.server.app import create_app
 
 def test_project_bom_saves_normalized_entries_and_computed_batch_quantity(tmp_path):
     database_url = f"sqlite:///{tmp_path / 'bom.db'}"
-    app = create_app(database_url, trial_mode=False, project_limit=1)
+    app = create_app(database_url, trial_mode=True, project_limit=1)
 
     with TestClient(app) as client:
         session = client.post("/auth/session", json={"nickname": "Milo"}).json()
@@ -49,7 +49,7 @@ def test_project_bom_saves_normalized_entries_and_computed_batch_quantity(tmp_pa
 
 
 def test_six_category_schemas_allow_multiple_independent_entries_and_explicit_removal(tmp_path):
-    app = create_app(f"sqlite:///{tmp_path / 'categories.db'}", trial_mode=False, project_limit=1)
+    app = create_app(f"sqlite:///{tmp_path / 'categories.db'}", trial_mode=True, project_limit=1)
     specifications = {
         "card": {"size": "standard", "material": "linen", "finish": "matte"},
         "die": {"face_count": 6, "size": "16 mm", "material": "wood"},
@@ -110,7 +110,7 @@ def test_six_category_schemas_allow_multiple_independent_entries_and_explicit_re
 
 
 def test_invalid_counts_and_unknown_fixed_specification_fields_are_rejected(tmp_path):
-    app = create_app(f"sqlite:///{tmp_path / 'invalid.db'}", trial_mode=False, project_limit=1)
+    app = create_app(f"sqlite:///{tmp_path / 'invalid.db'}", trial_mode=True, project_limit=1)
 
     with TestClient(app) as client:
         session = client.post("/auth/session", json={"nickname": "Milo"}).json()

@@ -25,12 +25,35 @@ uv run bgsa-workbench
 
 `BGSA_TRIAL_MODE` 默认开启。关闭后，新访问主体没有客户访问密钥和项目额度时不能创建配置项目。已有主体仍可读取已保存项目。`create_app` 的项目额度参数用于受控测试和服务端授权接入。
 
+### 管理控制台
+
+首次启动服务前，通过环境变量设置管理员账号和初始密码。初始密码只在服务端首次创建管理员时使用，管理员首次登录后必须更换。
+
+```powershell
+$env:BGSA_ADMIN_USERNAME = "admin"
+$env:BGSA_ADMIN_INITIAL_PASSWORD = "替换为安全的初始密码"
+uv run uvicorn bgsa.server.app:app --host 127.0.0.1 --port 8000
+```
+
+另开终端启动 React 管理控制台。Vite 会将 API 请求转发给本地 FastAPI 服务。
+
+```powershell
+Set-Location admin-web
+npm ci
+npm run dev
+```
+
+访问 `http://localhost:5173`。执行 `npm run build` 后，FastAPI 会在存在 `admin-web/dist` 时提供构建好的管理页面。客户访问密钥只在签发或重新发放的响应中显示。客户工作台可用一次性密码输入将密钥兑换为访问会话，只有会话凭证会保存到 Windows DPAPI 中。
+
 工作台不提供服务地址编辑或多服务切换。源码中的地址固定为本地开发 API，部署构建时需要写入实际 HTTPS 地址。
 
 ## 验证
 
 ```powershell
-uv run pytest -q
+uv run --extra test python -m pytest -q
+Set-Location admin-web
+npm test
+npm run build
 ```
 
-回归覆盖试用项目额度、主体凭证隔离、服务重启后的项目恢复，以及原生工作台的创建、切换和保存行为。
+回归覆盖管理员强制改密、密钥发放/暂停/撤销/轮换、主体封禁与数据保留、客户密钥会话、试用政策和项目额度，以及原生工作台恢复流程。管理台单测覆盖首登改密和密钥明文关闭后的清除行为。

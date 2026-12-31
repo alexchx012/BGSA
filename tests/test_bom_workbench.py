@@ -24,7 +24,7 @@ class MemoryCredentialStore:
 
 def test_customer_can_edit_reload_and_remove_server_authoritative_bom(tmp_path):
     application = QApplication.instance() or QApplication([])
-    app = create_app(f"sqlite:///{tmp_path / 'bom-workbench.db'}", trial_mode=False, project_limit=1)
+    app = create_app(f"sqlite:///{tmp_path / 'bom-workbench.db'}", trial_mode=True, project_limit=1)
     credentials = MemoryCredentialStore()
 
     with TestClient(app) as transport:

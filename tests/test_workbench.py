@@ -27,6 +27,35 @@ class MemoryCredentialStore:
         self.token = None
 
 
+def prepare_quota_session(client, credentials, project_limit=2):
+    login = client.post(
+        "/admin/auth/session",
+        json={"username": "admin", "password": "initial-admin-password"},
+    ).json()
+    admin_headers = {"Authorization": f"Bearer {login['access_token']}"}
+    client.post(
+        "/admin/auth/password",
+        headers=admin_headers,
+        json={
+            "current_password": "initial-admin-password",
+            "new_password": "replacement-admin-password",
+        },
+    )
+    client.put("/admin/settings/trial", headers=admin_headers, json={"enabled": False})
+    subject = client.post("/auth/session", json={"nickname": "Milo"}).json()
+    client.patch(
+        f"/admin/subjects/{subject['subject_id']}",
+        headers=admin_headers,
+        json={"project_limit": project_limit},
+    )
+    key = client.post(
+        f"/admin/subjects/{subject['subject_id']}/access-key", headers=admin_headers
+    ).json()["access_key"]
+    customer_session = client.post("/auth/session", json={"access_key": key}).json()
+    credentials.save(customer_session["access_token"])
+    return subject["subject_id"]
+
+
 @pytest.mark.skipif(os.name != "nt", reason="DPAPI credentials are Windows-only")
 def test_windows_credential_store_encrypts_and_clears_subject_token(tmp_path):
     credential_file = tmp_path / "subject.dpapi"
@@ -42,10 +71,17 @@ def test_windows_credential_store_encrypts_and_clears_subject_token(tmp_path):
 
 def test_workbench_starts_creates_switches_and_reopens_projects(tmp_path):
     database_url = f"sqlite:///{tmp_path / 'workbench.db'}"
-    app = create_app(database_url, trial_mode=False, project_limit=2)
+    app = create_app(
+        database_url,
+        trial_mode=False,
+        project_limit=2,
+        admin_username="admin",
+        admin_initial_password="initial-admin-password",
+    )
     credentials = MemoryCredentialStore()
 
     with TestClient(app) as transport:
+        prepare_quota_session(transport, credentials)
         workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
         workspace.open("Milo")
         first = workspace.create_project("First game", {"brief": "First draft"})
@@ -74,11 +110,16 @@ def test_workbench_starts_creates_switches_and_reopens_projects(tmp_path):
 def test_native_window_creates_switches_and_reopens_saved_projects(tmp_path):
     application = QApplication.instance() or QApplication([])
     app = create_app(
-        f"sqlite:///{tmp_path / 'native-window.db'}", trial_mode=False, project_limit=2
+        f"sqlite:///{tmp_path / 'native-window.db'}",
+        trial_mode=False,
+        project_limit=2,
+        admin_username="admin",
+        admin_initial_password="initial-admin-password",
     )
     credentials = MemoryCredentialStore()
 
     with TestClient(app) as transport:
+        prepare_quota_session(transport, credentials)
         workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
         workspace.open("Milo")
         window = WorkbenchWindow(workspace)
@@ -141,3 +182,46 @@ def test_native_window_shows_trial_limit_rejection(tmp_path):
         window.close()
 
     application.processEvents()
+
+
+def test_customer_access_key_is_exchanged_for_session_without_being_saved(tmp_path):
+    app = create_app(
+        f"sqlite:///{tmp_path / 'customer-key.db'}",
+        trial_mode=False,
+        admin_username="admin",
+        admin_initial_password="initial-admin-password",
+    )
+    credentials = MemoryCredentialStore()
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(BgsaApiClient("http://testserver", transport), credentials)
+        workspace.open("Milo")
+        login = transport.post(
+            "/admin/auth/session",
+            json={"username": "admin", "password": "initial-admin-password"},
+        ).json()
+        admin_headers = {"Authorization": f"Bearer {login['access_token']}"}
+        transport.post(
+            "/admin/auth/password",
+            headers=admin_headers,
+            json={
+                "current_password": "initial-admin-password",
+                "new_password": "replacement-admin-password",
+            },
+        )
+        subject_id = workspace.subject["subject_id"]
+        transport.patch(
+            f"/admin/subjects/{subject_id}",
+            headers=admin_headers,
+            json={"project_limit": 1},
+        )
+        access_key = transport.post(
+            f"/admin/subjects/{subject_id}/access-key", headers=admin_headers
+        ).json()["access_key"]
+
+        workspace.authorize_with_key(access_key)
+        created = workspace.create_project("Authorized game", "Saved with a key")
+
+    assert created["name"] == "Authorized game"
+    assert credentials.load() is not None
+    assert credentials.load() != access_key

@@ -3,7 +3,9 @@ import json
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFormLayout,
+    QInputDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QTabWidget,
     QTableWidget,
@@ -52,6 +54,10 @@ class WorkbenchWindow(QMainWindow):
         self.create_button = PushButton("＋ 新建")
         self.create_button.clicked.connect(self._create_project)
         toolbar.addWidget(self.create_button)
+
+        self.access_key_button = PushButton("使用客户访问密钥")
+        self.access_key_button.clicked.connect(self._authorize_with_key)
+        toolbar.addWidget(self.access_key_button)
 
     def _build_pages(self) -> None:
         host = QWidget(self)
@@ -369,6 +375,23 @@ class WorkbenchWindow(QMainWindow):
         if number < 1:
             raise ValueError("数量必须为正整数")
         return number
+
+    def _authorize_with_key(self) -> None:
+        access_key, accepted = QInputDialog.getText(
+            self,
+            "使用客户访问密钥",
+            "输入管理员发放的密钥。密钥只用于兑换访问会话，不会保存在本机。",
+            QLineEdit.EchoMode.Password,
+        )
+        if not accepted or not access_key.strip():
+            return
+        try:
+            self.workspace.authorize_with_key(access_key.strip())
+        except ApiError as error:
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self._refresh_projects()
+        self.statusBar().showMessage("客户访问密钥已兑换，访问会话已安全保存")
 
     def _show_project(self, project: dict) -> None:
         self.name_input.setText(project["name"])
