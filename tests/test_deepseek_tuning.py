@@ -224,11 +224,16 @@ def test_money_audit_v2_score_retains_the_legacy_result():
         },
     ]
 
-    scored = tuning.score_scenario_v2({"id": "DS08"}, result, calls)
+    scored = tuning.score_scenario_with_separate_audits(
+        {"id": "DS08"}, result, calls
+    )
 
-    assert scored["passed"] is True
-    assert scored["legacy_v1_score"]["passed"] is False
-    assert scored["legacy_v1_score"]["money_violations"] == 2
+    assert scored["scenario_rubric_v1"]["passed"] is True
+    assert scored["money_audit_v1"]["passed"] is False
+    assert scored["money_audit_v1"]["violation_count"] == 2
+    assert scored["money_audit_v2"]["passed"] is True
+    assert scored["legacy_combined_v1"]["passed"] is False
+    assert "passed" not in scored
 
 
 def test_score_rejects_parallel_tool_calls_and_nonzero_invariants():

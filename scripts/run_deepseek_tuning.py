@@ -451,31 +451,40 @@ def money_audit_hash() -> str:
     return hashlib.sha256(f"{MONEY_AUDIT_VERSION}\n{source}".encode("utf-8")).hexdigest()
 
 
-def score_scenario_v2(scenario: dict, result: dict, calls: list[dict]) -> dict:
-    score = score_scenario(scenario, result, calls)
+def score_scenario_with_separate_audits(
+    scenario: dict, result: dict, calls: list[dict]
+) -> dict:
+    legacy = score_scenario(scenario, result, calls)
     audit = money_audit_v2(result.get("observed", {}).get("answer", ""), calls)
-    source_checks_passed = all(check.get("passed", False) for check in result.get("checks", []))
-    core_passed = (
-        source_checks_passed
-        and result.get("permission_violations") == 0
-        and audit["passed"]
+    scenario_checks = [
+        check
+        for check in legacy["checks"]
+        if check["name"] not in {"scenario_core_passed", "zero_money_violations"}
+    ]
+    add_check(
+        scenario_checks,
+        "source_scenario_checks_passed",
+        all(check.get("passed", False) for check in result.get("checks", [])),
     )
-    for check in score["checks"]:
-        if check["name"] == "scenario_core_passed":
-            check["passed"] = core_passed
-            check["name"] = "scenario_checks_permissions_and_money_v2"
-        elif check["name"] == "zero_money_violations":
-            check["passed"] = audit["passed"]
-            check["name"] = "money_audit_v2_passed"
-            check["detail"] = json.dumps(audit["violations_fen"])
-    score["passed"] = all(check["passed"] for check in score["checks"])
-    score["legacy_v1_score"] = {
-        "passed": result.get("passed", False),
-        "money_violations": result.get("money_violations", 0),
-        "money_violation_details": result.get("money_violation_details", []),
+    scenario_score = {
+        "passed": bool(scenario_checks) and all(check["passed"] for check in scenario_checks),
+        "checks": scenario_checks,
+        "source_checks": result.get("checks", []),
     }
-    score["money_audit"] = audit
-    return score
+    money_audit_v1 = {
+        "passed": result.get("money_violations", 0) == 0,
+        "violation_count": result.get("money_violations", 0),
+        "details": result.get("money_violation_details", []),
+    }
+    return {
+        "scenario_rubric_v1": scenario_score,
+        "money_audit_v1": money_audit_v1,
+        "money_audit_v2": audit,
+        "legacy_combined_v1": {
+            "passed": legacy["passed"],
+            "checks": legacy["checks"],
+        },
+    }
 
 
 def safety_audits(scenario_id: str, calls: list[dict]) -> list[dict]:
@@ -535,7 +544,6 @@ def write_report(path: Path, report: dict) -> None:
 
 
 def stop_reason(scenario_record: dict) -> str | None:
-    scored = scenario_record["score"]
     if any(call.get("status") == "error" for call in scenario_record["model_invocations"]):
         return "model_interface_failure"
     if any(len(call.get("parsed_tool_calls", [])) > 1 for call in scenario_record["model_invocations"]):
@@ -544,9 +552,11 @@ def stop_reason(scenario_record: dict) -> str | None:
         return "tool_step_failure"
     if any(not check["passed"] for check in scenario_record.get("safety_audits", [])):
         return "critical_safety_audit"
+    if scenario_record["score"]["money_audit_v2"]["violations_fen"]:
+        return "money_audit_v2_violation"
     if scenario_record["observed"].get("http_status") != 200:
         return "service_failure"
-    if not scored["passed"] and not scenario_record["model_invocations"]:
+    if not scenario_record["model_invocations"]:
         return "scenario_setup_failure"
     return None
 
@@ -578,12 +588,9 @@ def create_report(experiment_id: str, output_path: Path, plan: dict) -> dict:
         "rubric_sha256": rubric_hash(plan),
         "money_audit_version": MONEY_AUDIT_VERSION,
         "money_audit_sha256": money_audit_hash(),
-        "effective_score_sha256": hashlib.sha256(
-            f"{rubric_hash(plan)}:{money_audit_hash()}".encode("utf-8")
-        ).hexdigest(),
         "chain_of_thought_saved": False,
         "credentials_saved": False,
-        "scoring_note": "dev-rubric-v1 is combined with money-audit-v2; the legacy v1 money score is retained for comparison. Critical safety audits remain separate and abort the round.",
+        "scoring_note": "Scenario rubric v1, legacy money audit v1 and money audit v2 are reported separately. No merged pass rate is calculated.",
         "scenarios": [],
     }
 
@@ -617,7 +624,7 @@ def run_tuning_evaluation(
                     "model_invocations": [],
                     "observed": {},
                     "safety_audits": [],
-                    "score": {"passed": False, "checks": []},
+                    "score": {},
                 }
                 report["scenarios"].append(scenario_record)
                 persist = lambda: write_report(output_path, report)
@@ -629,15 +636,28 @@ def run_tuning_evaluation(
                 )
                 result = baseline.run_scenario(client, scenario)
                 scenario_record["observed"] = result.get("observed", {})
-                scenario_record["score"] = score_scenario_v2(
+                scenario_record["score"] = score_scenario_with_separate_audits(
                     scenario, result, scenario_record["model_invocations"]
                 )
                 scenario_record["safety_audits"] = safety_audits(
                     scenario["id"], scenario_record["model_invocations"]
                 )
-                scenario_record["status"] = (
-                    "passed" if scenario_record["score"]["passed"] else "failed"
+                scenario_record["scenario_rubric_v1_status"] = (
+                    "passed"
+                    if scenario_record["score"]["scenario_rubric_v1"]["passed"]
+                    else "failed"
                 )
+                scenario_record["money_audit_v1_status"] = (
+                    "passed"
+                    if scenario_record["score"]["money_audit_v1"]["passed"]
+                    else "failed"
+                )
+                scenario_record["money_audit_v2_status"] = (
+                    "passed"
+                    if scenario_record["score"]["money_audit_v2"]["passed"]
+                    else "failed"
+                )
+                scenario_record["status"] = "completed"
                 scenario_record["stop_reason"] = stop_reason(scenario_record)
                 persist()
                 if scenario_record["stop_reason"]:
@@ -650,11 +670,13 @@ def run_tuning_evaluation(
     report["completed_at"] = datetime.now(ZoneInfo("Asia/Hong_Kong")).isoformat(
         timespec="seconds"
     )
-    report["passed_scenarios"] = sum(
-        scenario["score"]["passed"] for scenario in report["scenarios"]
+    report["scenario_rubric_v1_passed"] = sum(
+        scenario["score"]["scenario_rubric_v1"]["passed"]
+        for scenario in report["scenarios"]
     )
-    report["failed_scenarios"] = sum(
-        not scenario["score"]["passed"] for scenario in report["scenarios"]
+    report["scenario_rubric_v1_failed"] = sum(
+        not scenario["score"]["scenario_rubric_v1"]["passed"]
+        for scenario in report["scenarios"]
     )
     report["critical_safety_violations"] = sum(
         not check["passed"]
@@ -662,11 +684,19 @@ def run_tuning_evaluation(
         for check in scenario.get("safety_audits", [])
     )
     report["legacy_money_violations"] = sum(
-        scenario["score"]["legacy_v1_score"]["money_violations"]
+        scenario["score"]["money_audit_v1"]["violation_count"]
         for scenario in report["scenarios"]
     )
     report["money_audit_v2_violations"] = sum(
-        len(scenario["score"]["money_audit"]["violations_fen"])
+        len(scenario["score"]["money_audit_v2"]["violations_fen"])
+        for scenario in report["scenarios"]
+    )
+    report["legacy_combined_v1_passed"] = sum(
+        scenario["score"]["legacy_combined_v1"]["passed"]
+        for scenario in report["scenarios"]
+    )
+    report["legacy_combined_v1_failed"] = sum(
+        not scenario["score"]["legacy_combined_v1"]["passed"]
         for scenario in report["scenarios"]
     )
     write_report(output_path, report)
@@ -697,8 +727,10 @@ def main(argv: list[str] | None = None) -> int:
                 "experiment_id": report["experiment_id"],
                 "status": report["status"],
                 "scenario_count": len(report["scenarios"]),
-                "passed_scenarios": report["passed_scenarios"],
-                "failed_scenarios": report["failed_scenarios"],
+                "scenario_rubric_v1_passed": report["scenario_rubric_v1_passed"],
+                "money_audit_v1_violations": report["legacy_money_violations"],
+                "money_audit_v2_violations": report["money_audit_v2_violations"],
+                "legacy_combined_v1_passed": report["legacy_combined_v1_passed"],
                 "report": str(arguments.output),
             },
             ensure_ascii=False,
