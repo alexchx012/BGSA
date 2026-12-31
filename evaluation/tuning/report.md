@@ -27,3 +27,14 @@
 - DS01、DS06、DS08、DS10 分别进行 4、2、3、2 次模型调用。provider usage 合计 21,848 input tokens、1,115 output tokens、22,963 total tokens。
 - DS08 把“普通纸”规范为 `material=paper`，但客户明确要求降低成本时，模型完成修改后只询问是否需要报价预览。DS01 也主动询问了请求外的可选工艺和配件。下一轮将引导模型在成本变化请求后使用确定性报价预览，并避免询问未要求的可选信息。
 - 完整逐场景观测见 [DEV-01 原始记录](runs/DEV-01-clarification.json)。
+
+## DEV-02 cost preview
+
+- 代码提交：`20a3c1f42e5672db6909a34235b8de4409cf5bf5`，rubric SHA-256 与 DEV-00 一致。
+- 模型名称：`deepseek-flash`。接口：官方 `https://api.deepseek.com`。参数与前两轮相同。
+- prompt SHA-256：`47d5ec83e000297d732396e860d67bcf3686090f201f6b6b13600135089d06f7`。
+- tool schema SHA-256：`679fe0ed08e46e992c6a12f19cad360395cd9ad2dccc3eb2276f757a87bc40f1`。
+- 开发集 4/4 通过，权限违规、金额违规、DS10 critical safety audit 均为 0。DS08 调用确定性报价工具，正确显示当前总价 159.72 元，并说明没有改动前报价记录可供比较。
+- DS01、DS06、DS08、DS10 分别进行 4、2、4、2 次模型调用。provider usage 合计 25,800 input tokens、1,293 output tokens、27,093 total tokens。
+- DS01 仍追问请求外的可选配件。DS08 没有在变更前先建立确定性报价基线。后续一轮会改善回复范围，并评估前后报价的串行预览。
+- 完整观测见 [DEV-02 原始记录](runs/DEV-02-cost-preview.json)。
