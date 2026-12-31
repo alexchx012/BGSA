@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import json
 import os
 import re
 import secrets
+import time
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from copy import deepcopy
@@ -20,12 +22,13 @@ from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pwdlib import PasswordHash
 from pwdlib.exceptions import PwdlibError
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from bgsa.server.database import (
     AccessKey,
     AdminAccount,
+    AdminDiagnostic,
     AdminSession,
     ConfigurationChange,
     ConversationMessage,
@@ -64,6 +67,24 @@ from bgsa.server.chat import run_chat_turn
 
 bearer_scheme = HTTPBearer(auto_error=False)
 password_hash = PasswordHash.recommended()
+DIAGNOSTIC_RETENTION = timedelta(days=7)
+DIAGNOSTIC_CLEANUP_INTERVAL_SECONDS = 24 * 60 * 60
+DIAGNOSTIC_TOOL_NAMES = {
+    "read_configuration",
+    "add_component",
+    "update_component",
+    "remove_component",
+    "preview_quote",
+}
+DIAGNOSTIC_ERROR_CODES = {
+    "component_not_found",
+    "component_update_required",
+    "idempotency_conflict",
+    "invalid_component_specification",
+    "project_version_conflict",
+    "quote_blocked",
+    "tool_operation_failed",
+}
 
 
 class SessionStart(BaseModel):
@@ -191,6 +212,25 @@ class AdminProjectSummary(BaseModel):
     subject_id: str
     created_at: str
     updated_at: str
+    quote_status: Literal["none", "current", "outdated"]
+    quote_rule_version: str | None
+    quote_total_fen: int | None
+
+
+class AdminDiagnosticView(BaseModel):
+    diagnostic_id: str
+    subject_id: str
+    project_id: str
+    operation_id: str
+    step_id: str
+    model_name: str
+    tool_name: str | None
+    step_status: Literal["completed", "committed", "failed"]
+    project_version: int | None
+    round_number: int
+    elapsed_ms: int
+    error_code: str | None
+    created_at: str
 
 
 class TrialPolicyView(BaseModel):
@@ -238,6 +278,35 @@ def subject_status(session: Session, subject_id: str) -> str:
     return record.status if record is not None else "active"
 
 
+def cleanup_expired_diagnostics(session: Session, now: datetime | None = None) -> int:
+    cutoff = (now or utc_now()) - DIAGNOSTIC_RETENTION
+    result = session.execute(
+        delete(AdminDiagnostic).where(AdminDiagnostic.created_at < cutoff)
+    )
+    session.commit()
+    return result.rowcount or 0
+
+
+def diagnostic_error_code(value: Any) -> str:
+    candidate = value.get("code") if isinstance(value, dict) else value
+    if isinstance(candidate, str) and candidate in DIAGNOSTIC_ERROR_CODES:
+        return candidate
+    return "tool_operation_failed"
+
+
+def delete_project_data(session: Session, project_id: str) -> None:
+    session.execute(delete(AdminDiagnostic).where(AdminDiagnostic.project_id == project_id))
+    session.execute(
+        delete(ConversationMessage).where(ConversationMessage.project_id == project_id)
+    )
+    session.execute(delete(Quote).where(Quote.project_id == project_id))
+    session.execute(
+        delete(ConfigurationChange).where(ConfigurationChange.project_id == project_id)
+    )
+    session.execute(delete(OperationReceipt).where(OperationReceipt.project_id == project_id))
+    session.execute(delete(Project).where(Project.id == project_id))
+
+
 def create_app(
     database_url: str | None = None,
     trial_mode: bool | None = None,
@@ -260,6 +329,12 @@ def create_app(
 
     bootstrap_username = admin_username or os.getenv("BGSA_ADMIN_USERNAME")
     bootstrap_password = admin_initial_password or os.getenv("BGSA_ADMIN_INITIAL_PASSWORD")
+
+    async def periodic_diagnostic_cleanup(application: FastAPI) -> None:
+        while True:
+            await asyncio.sleep(DIAGNOSTIC_CLEANUP_INTERVAL_SECONDS)
+            with application.state.session_factory() as session:
+                cleanup_expired_diagnostics(session)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -287,7 +362,16 @@ def create_app(
                     )
             session.commit()
             application.state.trial_mode = policy.enabled
-        yield
+            cleanup_expired_diagnostics(session)
+        cleanup_task = asyncio.create_task(periodic_diagnostic_cleanup(application))
+        try:
+            yield
+        finally:
+            cleanup_task.cancel()
+            try:
+                await cleanup_task
+            except asyncio.CancelledError:
+                pass
 
     app = FastAPI(
         title="BGSA Customer Project Service",
@@ -1112,7 +1196,9 @@ def create_app(
         ]
         tool_write_count = 0
 
-        def execute_tool(name: str, arguments: dict[str, Any], tool_index: int):
+        diagnostic_steps: list[dict[str, Any]] = []
+
+        def execute_chat_tool(name: str, arguments: dict[str, Any], tool_index: int):
             nonlocal tool_write_count
             if name == "read_configuration":
                 return {
@@ -1236,6 +1322,42 @@ def create_app(
             except HTTPException as error:
                 return {"error": error.detail}, False
 
+        def execute_tool(name: str, arguments: dict[str, Any], tool_index: int):
+            started_at = time.perf_counter()
+            tool_name = name if name in DIAGNOSTIC_TOOL_NAMES else "unknown"
+            try:
+                result, committed = execute_chat_tool(name, arguments, tool_index)
+            except Exception:
+                diagnostic_steps.append(
+                    {
+                        "tool_name": tool_name,
+                        "step_status": "failed",
+                        "round_number": tool_index,
+                        "step_id": _chat_tool_step_id(step_id, tool_index),
+                        "elapsed_ms": int((time.perf_counter() - started_at) * 1000),
+                        "error_code": "tool_operation_failed",
+                    }
+                )
+                raise
+
+            failed_tool = isinstance(result, dict) and "error" in result
+            diagnostic_steps.append(
+                {
+                    "tool_name": tool_name,
+                    "step_status": (
+                        "failed" if failed_tool else "committed" if committed else "completed"
+                    ),
+                    "round_number": tool_index,
+                    "step_id": _chat_tool_step_id(step_id, tool_index),
+                    "elapsed_ms": int((time.perf_counter() - started_at) * 1000),
+                    "error_code": (
+                        diagnostic_error_code(result.get("error")) if failed_tool else None
+                    ),
+                }
+            )
+            return result, committed
+
+        request_started_at = time.perf_counter()
         try:
             model = request.app.state.chat_model_factory()
             result = run_chat_turn(model, history, payload.message, execute_tool)
@@ -1253,6 +1375,18 @@ def create_app(
             status_code = status.HTTP_503_SERVICE_UNAVAILABLE
         else:
             failed = result.failed
+
+        if not diagnostic_steps:
+            diagnostic_steps.append(
+                {
+                    "tool_name": None,
+                    "step_status": "failed" if failed else "completed",
+                    "round_number": 0,
+                    "step_id": step_id,
+                    "elapsed_ms": int((time.perf_counter() - request_started_at) * 1000),
+                    "error_code": "model_unavailable" if failed else None,
+                }
+            )
 
         assistant_record = ConversationMessage(
             id=str(uuid4()),
@@ -1283,6 +1417,25 @@ def create_app(
                 created_at=assistant_record.created_at,
             )
         )
+        model_name = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")[:80]
+        for diagnostic_step in diagnostic_steps:
+            session.add(
+                AdminDiagnostic(
+                    id=str(uuid4()),
+                    subject_id=subject.id,
+                    project_id=project_id,
+                    operation_id=operation_id,
+                    step_id=diagnostic_step["step_id"],
+                    model_name=model_name,
+                    tool_name=diagnostic_step["tool_name"],
+                    step_status=diagnostic_step["step_status"],
+                    project_version=project.version,
+                    round_number=diagnostic_step["round_number"],
+                    elapsed_ms=diagnostic_step["elapsed_ms"],
+                    error_code=diagnostic_step["error_code"],
+                    created_at=assistant_record.created_at,
+                )
+            )
         session.commit()
         return JSONResponse(content=response_body, status_code=status_code)
 
@@ -1741,16 +1894,124 @@ def create_app(
     ):
         projects = session.scalars(
             select(Project).order_by(Project.updated_at.desc(), Project.created_at.desc())
+        ).all()
+        if not projects:
+            return []
+
+        rule_state = ensure_quote_rule_state(session)
+        project_ids = [project.id for project in projects]
+        quotes = session.scalars(
+            select(Quote)
+            .where(Quote.project_id.in_(project_ids))
+            .order_by(Quote.created_at.desc())
+        ).all()
+        quotes_by_id = {quote.id: quote for quote in quotes}
+        summaries = []
+        for project in projects:
+            content = project.content if isinstance(project.content, dict) else {}
+            current_quote = quotes_by_id.get(content.get("current_quote_id"))
+            if current_quote is None:
+                quote_status = "none"
+            elif (
+                current_quote.rule_version == rule_state.current_version
+                and current_quote.input_snapshot == quote_input_snapshot(project_bom(project))
+            ):
+                quote_status = "current"
+            else:
+                quote_status = "outdated"
+            summaries.append(
+                AdminProjectSummary(
+                    project_id=project.id,
+                    subject_id=project.subject_id,
+                    created_at=project.created_at.isoformat(),
+                    updated_at=project.updated_at.isoformat(),
+                    quote_status=quote_status,
+                    quote_rule_version=current_quote.rule_version if current_quote else None,
+                    quote_total_fen=current_quote.total_fen if current_quote else None,
+                )
+            )
+        return summaries
+
+    @app.get("/admin/diagnostics", response_model=list[AdminDiagnosticView])
+    def list_admin_diagnostics(
+        limit: int = Query(default=100, ge=1, le=500),
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        cleanup_expired_diagnostics(session)
+        diagnostics = session.scalars(
+            select(AdminDiagnostic)
+            .order_by(AdminDiagnostic.created_at.desc())
+            .limit(limit)
         )
         return [
-            AdminProjectSummary(
-                project_id=project.id,
-                subject_id=project.subject_id,
-                created_at=project.created_at.isoformat(),
-                updated_at=project.updated_at.isoformat(),
+            AdminDiagnosticView(
+                diagnostic_id=diagnostic.id,
+                subject_id=diagnostic.subject_id,
+                project_id=diagnostic.project_id,
+                operation_id=diagnostic.operation_id,
+                step_id=diagnostic.step_id,
+                model_name=diagnostic.model_name,
+                tool_name=diagnostic.tool_name,
+                step_status=diagnostic.step_status,
+                project_version=diagnostic.project_version,
+                round_number=diagnostic.round_number,
+                elapsed_ms=diagnostic.elapsed_ms,
+                error_code=diagnostic.error_code,
+                created_at=diagnostic.created_at.isoformat(),
             )
-            for project in projects
+            for diagnostic in diagnostics
         ]
+
+    @app.delete("/admin/projects/{project_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_admin_project(
+        project_id: str,
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        project = session.get(Project, project_id)
+        if project is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "project_not_found"},
+            )
+        delete_project_data(session, project.id)
+        session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete("/admin/subjects/{subject_id}", status_code=status.HTTP_204_NO_CONTENT)
+    def delete_admin_subject(
+        subject_id: str,
+        current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
+        session: Session = Depends(session_dependency),
+    ):
+        subject = session.get(Subject, subject_id)
+        if subject is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "subject_not_found"},
+            )
+        project_ids = session.scalars(
+            select(Project.id).where(Project.subject_id == subject_id)
+        ).all()
+        for project_id in project_ids:
+            delete_project_data(session, project_id)
+        session.execute(
+            delete(AdminDiagnostic).where(AdminDiagnostic.subject_id == subject_id)
+        )
+        session.execute(
+            delete(OperationReceipt).where(OperationReceipt.subject_id == subject_id)
+        )
+        session.execute(
+            delete(CustomerSession).where(CustomerSession.subject_id == subject_id)
+        )
+        session.execute(delete(AccessKey).where(AccessKey.subject_id == subject_id))
+        session.execute(
+            delete(SubjectAccess).where(SubjectAccess.subject_id == subject_id)
+        )
+        session.delete(subject)
+        session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post(
         "/admin/subjects/{subject_id}/access-key",

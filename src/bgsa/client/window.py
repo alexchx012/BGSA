@@ -115,6 +115,17 @@ class WorkbenchWindow(QMainWindow):
         layout.addWidget(
             QLabel("AI 只会提交明确的字段修改。缺项或数量范围不清时会先询问。")
         )
+        self.chat_privacy_notice = QLabel(
+            "首次发送前请确认：项目、对话、BOM、变更和报价会保存在服务端供恢复；"
+            "本次消息及处理所需的项目上下文会发送给 DeepSeek。管理员只会看到访问主体、"
+            "项目和报价概要，以及操作状态、模型/工具名称、轮次、耗时和标准错误码。"
+            "AI 诊断在线保留七天后清理。需要删除访问主体或单个项目时，请联系管理员走受控删除流程。"
+            "第三方模型服务的留存以其自身政策为准。"
+        )
+        self.chat_privacy_notice.setWordWrap(True)
+        layout.addWidget(self.chat_privacy_notice)
+        self.chat_privacy_acknowledgement = CheckBox("我已阅读并知悉上述数据处理说明")
+        layout.addWidget(self.chat_privacy_acknowledgement)
         self.chat_history = TextEdit()
         self.chat_history.setReadOnly(True)
         layout.addWidget(self.chat_history, 1)
@@ -347,6 +358,9 @@ class WorkbenchWindow(QMainWindow):
         self.statusBar().showMessage("配件清单已从服务端重新加载")
 
     def _send_chat_message(self) -> None:
+        if not self.chat_privacy_acknowledgement.isChecked():
+            self.statusBar().showMessage("首次发送前请先阅读并确认数据处理说明")
+            return
         message = self.chat_input.toPlainText().strip()
         if not message:
             self.statusBar().showMessage("请先输入配置需求或修改内容")
