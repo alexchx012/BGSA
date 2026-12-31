@@ -307,6 +307,69 @@ def test_customer_price_per_dozen_is_calculated_against_normalized_piece_quantit
     }
 
 
+def test_unpriced_custom_attributes_are_retained_without_changing_a_quote(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'unpriced-custom-attributes.db'}", trial_mode=True)
+
+    with TestClient(app) as client:
+        with_attribute_headers, with_attribute_project = _create_project(client)
+        without_attribute_headers, without_attribute_project = _create_project(client)
+        component_payload = {
+            "category": "card",
+            "name": "Main deck",
+            "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+        }
+        with_attribute = client.post(
+            f"/projects/{with_attribute_project['project_id']}/components",
+            headers={**with_attribute_headers, **_write_headers()},
+            json={
+                "expected_version": with_attribute_project["version"],
+                **component_payload,
+                "unpriced_attributes": {"foil_stamp": "silver"},
+            },
+        )
+        without_attribute = client.post(
+            f"/projects/{without_attribute_project['project_id']}/components",
+            headers={**without_attribute_headers, **_write_headers()},
+            json={
+                "expected_version": without_attribute_project["version"],
+                **component_payload,
+            },
+        )
+        with_attribute_bom = client.get(
+            f"/projects/{with_attribute_project['project_id']}/bom",
+            headers=with_attribute_headers,
+        ).json()
+        without_attribute_bom = client.get(
+            f"/projects/{without_attribute_project['project_id']}/bom",
+            headers=without_attribute_headers,
+        ).json()
+        priced_preview = client.post(
+            f"/projects/{with_attribute_project['project_id']}/quotes/preview",
+            headers=with_attribute_headers,
+            json={"expected_version": with_attribute_bom["project_version"]},
+        )
+        baseline_preview = client.post(
+            f"/projects/{without_attribute_project['project_id']}/quotes/preview",
+            headers=without_attribute_headers,
+            json={"expected_version": without_attribute_bom["project_version"]},
+        )
+        saved_bom = client.get(
+            f"/projects/{with_attribute_project['project_id']}/bom",
+            headers=with_attribute_headers,
+        ).json()
+
+    assert with_attribute.status_code == 201
+    assert without_attribute.status_code == 201
+    assert priced_preview.status_code == 200
+    assert baseline_preview.status_code == 200
+    assert saved_bom["items"][0]["unpriced_attributes"] == {"foil_stamp": "silver"}
+    assert priced_preview.json()["line_items"][0]["line_total_fen"] == baseline_preview.json()[
+        "line_items"
+    ][0]["line_total_fen"]
+    assert "foil_stamp" not in priced_preview.json()["line_items"][0]["specifications_used"]
+
+
 def _create_project(client: TestClient) -> tuple[dict, dict]:
     session = client.post("/auth/session", json={"nickname": "Milo"}).json()
     headers = {"Authorization": f"Bearer {session['access_token']}"}

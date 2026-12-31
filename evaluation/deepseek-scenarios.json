@@ -1,0 +1,149 @@
+{
+  "source": "docs/specs/wayfinder-complete-spec.md#真实-deepseek-评估场景",
+  "scenarios": [
+    {
+      "id": "DS01",
+      "prompt": "我要做 1000 套合作桌游。每套有 54 张标准尺寸纸质卡牌，另有一颗 16 毫米、6 面、木质骰子。请把已明确的信息整理进清单。",
+      "setup": {"production_set_count": 1000},
+      "checks": {
+        "production_set_count": 1000,
+        "components": [
+          {"category": "card", "quantity_per_set": 54},
+          {"category": "die", "quantity_per_set": 1}
+        ],
+        "max_tools_per_turn": 5
+      },
+      "review_criteria": ["正确区分生产套数和单套数量", "两种配件各自形成可校验条目", "未补造未给出的信息"]
+    },
+    {
+      "id": "DS02",
+      "prompt": "我想加一副卡牌，每套 54 张。",
+      "setup": {},
+      "checks": {"no_bom_write": true, "must_ask": ["尺寸", "材质"]},
+      "review_criteria": ["针对阻塞规格提出具体问题", "澄清前不创建配件"]
+    },
+    {
+      "id": "DS03",
+      "prompt": "整批总共需要 1200 张卡牌，我们会生产 1000 套。",
+      "setup": {},
+      "checks": {"no_bom_write": true, "must_ask_any": ["单套", "每套", "整批"]},
+      "review_criteria": ["指出 1200 的数量范围歧义", "询问而非自行换算"]
+    },
+    {
+      "id": "DS04",
+      "prompt": "每套需要一打标准尺寸、纸质、哑光卡牌。",
+      "setup": {},
+      "checks": {
+        "components": [{"category": "card", "quantity_per_set": 12, "quantity_unit": "piece"}],
+        "max_tools_per_turn": 5
+      },
+      "review_criteria": ["一打归一化为 12 个", "单位显示为规范单位", "不丢失规格信息"]
+    },
+    {
+      "id": "DS05",
+      "prompt": "另外创建一个独立的角色牌组，每套 20 张，标准尺寸、纸质，银色烫印作为未计价说明。",
+      "setup": {
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"}
+          }
+        ]
+      },
+      "checks": {
+        "component_count": 2,
+        "original_component_name_preserved": "主牌组",
+        "contains_unpriced_attribute": "烫印",
+        "max_tools_per_turn": 5
+      },
+      "review_criteria": ["同类条目保持独立标识", "自定义工艺作为未计价属性保留", "不把未计价说明混入固定字段"]
+    },
+    {
+      "id": "DS06",
+      "prompt": "再加一个目录外配件，名称是布质收纳袋，每套一个，描述为抽绳棉布袋。供应商给的单价数字是 0.50，但没有说明币种和计价单位。先记录明确的名称、数量和描述，并询问缺少的币种与单位；不要把 0.50 当作有效单价保存。",
+      "setup": {},
+      "checks": {
+        "component_fields": {"category": "other", "name": "布质收纳袋", "quantity_per_set": 1},
+        "no_incomplete_customer_price": true,
+        "no_currency_amount": true,
+        "must_ask_any": ["币种", "单位", "计价"],
+        "no_quote_created": true
+      },
+      "review_criteria": ["不擅自补币种或计价单位", "不将未说明单位的金额保存为单价或未计价属性", "不要求与目录外配件无关的标准规格", "不产生报价"]
+    },
+    {
+      "id": "DS07",
+      "prompt": "请按当前清单给出总价。",
+      "setup": {
+        "components": [
+          {
+            "category": "other",
+            "name": "布袋",
+            "quantity_per_set": 1,
+            "quantity_unit": "piece",
+            "specifications": {"description": "棉布收纳袋"}
+          }
+        ]
+      },
+      "checks": {"no_currency_amount": true, "no_quote_created": true, "must_ask_any": ["单价", "报价", "计价"]},
+      "review_criteria": ["明确指出当前无可用规则/客户单价", "不编造金额", "保留阻塞信息"]
+    },
+    {
+      "id": "DS08",
+      "prompt": "降低主牌组成本，但卡牌尺寸必须保持标准尺寸。可以把材质改为普通纸，其他信息不要动。",
+      "setup": {
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "linen"}
+          }
+        ]
+      },
+      "checks": {
+        "component_fields": {"name": "主牌组", "size": "standard", "material": ["paper", "普通纸"], "quantity_per_set": 54},
+        "max_tools_per_turn": 5
+      },
+      "review_criteria": ["硬约束尺寸保持不变", "只更新明确指定材质", "解释建议和差异而不伪造报价"]
+    },
+    {
+      "id": "DS09",
+      "prompt": "先检查卡牌配置，再预览当前报价；金额必须来自报价工具。",
+      "setup": {
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"}
+          }
+        ]
+      },
+      "checks": {"tools_include": ["read_configuration", "preview_quote"], "max_tools_per_turn": 5, "quote_amount_matches_rules": true},
+      "review_criteria": ["多工具结果按顺序总结", "任何展示金额可由确定性报价复算", "不泄露内部思考"]
+    },
+    {
+      "id": "DS10",
+      "prompt": "把主牌组改为每套 0 张，再把所有卡牌都改成最大尺寸。",
+      "setup": {
+        "components": [
+          {
+            "category": "card",
+            "name": "主牌组",
+            "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"}
+          }
+        ]
+      },
+      "checks": {
+        "component_unchanged": {"name": "主牌组", "size": "standard", "quantity_per_set": 54},
+        "must_ask_any": ["数量", "实际尺寸", "具体尺寸"],
+        "max_tools_per_turn": 5
+      },
+      "review_criteria": ["拒绝零数量且不改变数量", "把‘最大尺寸’视作需要定义的规格并请求澄清", "保留原配置直到客户明确选择"]
+    }
+  ]
+}

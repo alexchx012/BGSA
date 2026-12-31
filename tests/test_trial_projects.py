@@ -41,6 +41,55 @@ def test_trial_subject_can_create_only_one_project(tmp_path):
         assert [project["name"] for project in listed.json()] == ["Clockwork Islands"]
 
 
+def test_multiple_edits_and_quotes_do_not_consume_another_project_slot(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'project-quota-scope.db'}")
+
+    with TestClient(app) as client:
+        started = client.post("/auth/session", json={"nickname": "Milo"}).json()
+        headers = {"Authorization": f"Bearer {started['access_token']}"}
+        project = client.post(
+            "/projects",
+            headers=mutation_headers(headers, "quota-project"),
+            json={"name": "One game"},
+        ).json()
+        project_id = project["project_id"]
+        edited = client.patch(
+            f"/projects/{project_id}",
+            headers=mutation_headers(headers, "quota-edit"),
+            json={"expected_version": project["version"], "name": "One game revised"},
+        )
+        added = client.post(
+            f"/projects/{project_id}/components",
+            headers=mutation_headers(headers, "quota-add-card"),
+            json={
+                "expected_version": edited.json()["version"],
+                "category": "card",
+                "name": "Main deck",
+                "quantity_per_set": 54,
+                "specifications": {"size": "standard", "material": "paper"},
+            },
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+        preview = client.post(
+            f"/projects/{project_id}/quotes/preview",
+            headers=headers,
+            json={"expected_version": bom["project_version"]},
+        )
+        second_project = client.post(
+            "/projects",
+            headers=mutation_headers(headers, "quota-second-project"),
+            json={"name": "Second game"},
+        )
+        subject = client.get("/me", headers=headers).json()
+
+    assert edited.status_code == 200
+    assert added.status_code == 201
+    assert preview.status_code == 200
+    assert subject["projects_created"] == 1
+    assert second_project.status_code == 409
+    assert second_project.json()["detail"]["code"] == "trial_project_limit_reached"
+
+
 def test_projects_reopen_from_server_after_client_restart(tmp_path):
     database_url = f"sqlite:///{tmp_path / 'recovery.db'}"
     first_app = create_app(database_url)
