@@ -2,12 +2,13 @@ import hashlib
 import os
 import secrets
 from contextlib import asynccontextmanager
+from copy import deepcopy
 from typing import Any
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -18,6 +19,13 @@ from bgsa.server.database import (
     get_session,
     initialize_schema,
     utc_now,
+)
+from bgsa.server.bom import (
+    ComponentInput,
+    ComponentPatch,
+    ProductionSetUpdate,
+    normalized_component,
+    normalized_component_patch,
 )
 
 
@@ -164,6 +172,11 @@ def create_app(
         subject: Subject = Depends(current_subject),
         session: Session = Depends(session_dependency),
     ):
+        if "bom" in payload.content:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "bom_requires_component_endpoint"},
+            )
         if not request.app.state.trial_mode and request.app.state.project_limit == 0:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -258,11 +271,133 @@ def create_app(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                     detail={"code": "project_content_required"},
                 )
-            project.content = changes["content"]
+            existing_content = project.content if isinstance(project.content, dict) else {}
+            submitted_bom = changes["content"].get("bom")
+            if (
+                "bom" in changes["content"]
+                and submitted_bom != existing_content.get("bom")
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail={"code": "bom_requires_component_endpoint"},
+                )
+            content = dict(changes["content"])
+            if "bom" in existing_content:
+                content["bom"] = existing_content["bom"]
+            project.content = content
         project.updated_at = utc_now()
         session.commit()
         session.refresh(project)
         return project_view(project)
+
+    @app.get("/projects/{project_id}/bom")
+    def read_bom(
+        project_id: str,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        return project_bom(project)
+
+    @app.patch("/projects/{project_id}/bom")
+    def update_bom(
+        project_id: str,
+        payload: ProductionSetUpdate,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        bom = project_bom(project)
+        bom["production_set_count"] = payload.production_set_count
+        for item in bom["items"]:
+            item["total_quantity"] = payload.production_set_count * item["quantity_per_set"]
+        save_project_bom(project, bom)
+        session.commit()
+        session.refresh(project)
+        return project_bom(project)
+
+    @app.post("/projects/{project_id}/components", status_code=status.HTTP_201_CREATED)
+    def create_component(
+        project_id: str,
+        payload: ComponentInput,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        bom = project_bom(project)
+        try:
+            item = normalized_component(payload, bom["production_set_count"])
+        except ValidationError as error:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "invalid_component_specification"},
+            ) from error
+        item["entry_id"] = str(uuid4())
+        bom["items"].append(item)
+        save_project_bom(project, bom)
+        session.commit()
+        session.refresh(project)
+        return item
+
+    @app.patch("/projects/{project_id}/components/{entry_id}")
+    def update_component(
+        project_id: str,
+        entry_id: str,
+        payload: ComponentPatch,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        bom = project_bom(project)
+        for index, item in enumerate(bom["items"]):
+            if item["entry_id"] == entry_id:
+                changes = payload.model_dump(exclude_unset=True)
+                if not changes or any(value is None for value in changes.values()):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail={"code": "component_update_required"},
+                    )
+                try:
+                    updated = normalized_component_patch(
+                        item, changes, bom["production_set_count"]
+                    )
+                except ValidationError as error:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail={"code": "invalid_component_specification"},
+                    ) from error
+                bom["items"][index] = updated
+                save_project_bom(project, bom)
+                session.commit()
+                session.refresh(project)
+                return updated
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "component_not_found"},
+        )
+
+    @app.delete(
+        "/projects/{project_id}/components/{entry_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def remove_component(
+        project_id: str,
+        entry_id: str,
+        subject: Subject = Depends(current_subject),
+        session: Session = Depends(session_dependency),
+    ):
+        project = owned_project(session, subject.id, project_id)
+        bom = project_bom(project)
+        remaining_items = [item for item in bom["items"] if item["entry_id"] != entry_id]
+        if len(remaining_items) == len(bom["items"]):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail={"code": "component_not_found"},
+            )
+        bom["items"] = remaining_items
+        save_project_bom(project, bom)
+        session.commit()
+        return None
 
     return app
 
@@ -291,6 +426,32 @@ def project_summary(project: Project) -> ProjectSummary:
 def project_view(project: Project) -> ProjectView:
     summary = project_summary(project)
     return ProjectView(**summary.model_dump(), content=project.content)
+
+
+def project_bom(project: Project) -> dict:
+    content = project.content if isinstance(project.content, dict) else {}
+    stored = content.get("bom")
+    if not isinstance(stored, dict):
+        return {"production_set_count": 1, "items": []}
+    production_set_count = stored.get("production_set_count", 1)
+    items = deepcopy(stored.get("items", []))
+    for item in items:
+        item["total_quantity"] = production_set_count * item["quantity_per_set"]
+    return {"production_set_count": production_set_count, "items": items}
+
+
+def save_project_bom(project: Project, bom: dict) -> None:
+    content = dict(project.content) if isinstance(project.content, dict) else {}
+    items = [
+        {key: value for key, value in item.items() if key != "total_quantity"}
+        for item in bom["items"]
+    ]
+    content["bom"] = {
+        "production_set_count": bom["production_set_count"],
+        "items": items,
+    }
+    project.content = content
+    project.updated_at = utc_now()
 
 
 app = create_app()

@@ -42,6 +42,29 @@ class BgsaApiClient:
             {"name": name, "content": content},
         )
 
+    def get_bom(self, project_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/projects/{project_id}/bom")
+
+    def update_bom(self, project_id: str, production_set_count: int) -> dict[str, Any]:
+        return self._request(
+            "PATCH",
+            f"/projects/{project_id}/bom",
+            {"production_set_count": production_set_count},
+        )
+
+    def create_component(self, project_id: str, component: dict[str, Any]) -> dict[str, Any]:
+        return self._request("POST", f"/projects/{project_id}/components", component)
+
+    def update_component(
+        self, project_id: str, entry_id: str, component: dict[str, Any]
+    ) -> dict[str, Any]:
+        return self._request(
+            "PATCH", f"/projects/{project_id}/components/{entry_id}", component
+        )
+
+    def remove_component(self, project_id: str, entry_id: str) -> None:
+        self._request("DELETE", f"/projects/{project_id}/components/{entry_id}")
+
     def close(self) -> None:
         if self._owns_transport:
             self._transport.close()
@@ -59,4 +82,6 @@ class BgsaApiClient:
             except (KeyError, TypeError, ValueError):
                 code = "request_failed"
             raise ApiError(response.status_code, code)
+        if response.status_code == 204:
+            return None
         return response.json()

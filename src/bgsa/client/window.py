@@ -1,8 +1,13 @@
+import json
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QMainWindow,
+    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -14,6 +19,15 @@ from bgsa.client.workbench import ProjectWorkspace
 
 
 class WorkbenchWindow(QMainWindow):
+    category_labels = {
+        "卡牌": "card",
+        "骰子": "die",
+        "木质配件": "wooden_piece",
+        "游戏板": "game_board",
+        "包装盒": "box",
+        "规则书": "rulebook",
+    }
+
     def __init__(self, workspace: ProjectWorkspace):
         super().__init__()
         self.workspace = workspace
@@ -21,7 +35,7 @@ class WorkbenchWindow(QMainWindow):
         self.setWindowTitle("BGSA 桌游配置助手 · 测试版")
         self.resize(980, 680)
         self._build_toolbar()
-        self._build_project_editor()
+        self._build_pages()
         self._refresh_projects()
 
     def _build_toolbar(self) -> None:
@@ -39,11 +53,20 @@ class WorkbenchWindow(QMainWindow):
         self.create_button.clicked.connect(self._create_project)
         toolbar.addWidget(self.create_button)
 
-    def _build_project_editor(self) -> None:
+    def _build_pages(self) -> None:
         host = QWidget(self)
         layout = QVBoxLayout(host)
         layout.setContentsMargins(36, 30, 36, 24)
+        self.pages = QTabWidget()
+        self.pages.addTab(self._build_project_page(), "项目概览")
+        self.pages.addTab(self._build_bom_page(), "配件清单与规格")
+        layout.addWidget(self.pages)
+        self.setCentralWidget(host)
+        self.statusBar().showMessage("已连接 · 测试版")
 
+    def _build_project_page(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
         heading = QLabel("配置项目")
         heading.setObjectName("Heading")
         layout.addWidget(heading)
@@ -66,9 +89,69 @@ class WorkbenchWindow(QMainWindow):
         self.save_button.clicked.connect(self._save_project)
         layout.addWidget(self.save_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
+        return page
 
-        self.setCentralWidget(host)
-        self.statusBar().showMessage("已连接 · 测试版")
+    def _build_bom_page(self) -> QWidget:
+        page = QWidget(self)
+        layout = QVBoxLayout(page)
+
+        production_form = QFormLayout()
+        self.production_set_count_input = LineEdit()
+        self.production_set_count_input.setPlaceholderText("正整数")
+        production_form.addRow("生产套数", self.production_set_count_input)
+        layout.addLayout(production_form)
+        self.save_production_count_button = PushButton("保存生产套数")
+        self.save_production_count_button.clicked.connect(self._save_production_count)
+        layout.addWidget(self.save_production_count_button, alignment=Qt.AlignmentFlag.AlignLeft)
+
+        self.bom_table = QTableWidget(0, 6)
+        self.bom_table.setHorizontalHeaderLabels(
+            ["条目标识", "配件类别", "配件名称", "规格", "单套数量", "总数量"]
+        )
+        self.bom_table.setColumnHidden(0, True)
+        self.bom_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.bom_table.itemSelectionChanged.connect(self._load_selected_component)
+        layout.addWidget(self.bom_table, 1)
+
+        component_form = QFormLayout()
+        self.component_category = ComboBox()
+        for category in self.category_labels:
+            self.component_category.addItem(category)
+        self.component_name_input = LineEdit()
+        self.component_quantity_input = LineEdit()
+        self.component_quantity_input.setPlaceholderText("正整数")
+        self.component_unit = ComboBox()
+        self.component_unit.addItems(["个", "打"])
+        self.component_specifications_input = TextEdit()
+        self.component_specifications_input.setPlaceholderText('{"size": "standard"}')
+        self.component_specifications_input.setMaximumHeight(82)
+        self.component_attributes_input = TextEdit()
+        self.component_attributes_input.setPlaceholderText('{"custom_finish": "foil"}')
+        self.component_attributes_input.setMaximumHeight(65)
+        component_form.addRow("配件类别", self.component_category)
+        component_form.addRow("配件名称", self.component_name_input)
+        component_form.addRow("单套数量", self.component_quantity_input)
+        component_form.addRow("数量单位", self.component_unit)
+        component_form.addRow("标准规格", self.component_specifications_input)
+        component_form.addRow("未计价自定义属性", self.component_attributes_input)
+        layout.addLayout(component_form)
+
+        self.reload_bom_button = PushButton("从服务端重新加载")
+        self.reload_bom_button.clicked.connect(self._reload_bom)
+        self.add_component_button = PushButton("添加配件条目")
+        self.add_component_button.clicked.connect(self._create_component)
+        self.save_component_button = PrimaryPushButton("保存所选条目")
+        self.save_component_button.clicked.connect(self._save_component)
+        self.remove_component_button = PushButton("明确移除所选条目")
+        self.remove_component_button.clicked.connect(self._remove_component)
+        for button in (
+            self.reload_bom_button,
+            self.add_component_button,
+            self.save_component_button,
+            self.remove_component_button,
+        ):
+            layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignLeft)
+        return page
 
     def _refresh_projects(self) -> None:
         current_id = (
@@ -88,6 +171,7 @@ class WorkbenchWindow(QMainWindow):
         self.project_selector.setCurrentIndex(selected_index)
         self.project_selector.blockSignals(False)
         self.save_button.setEnabled(self.workspace.current_project is not None)
+        self._show_bom(self.workspace.bom)
         if self.workspace.current_project:
             self._show_project(self.workspace.current_project)
         else:
@@ -104,6 +188,7 @@ class WorkbenchWindow(QMainWindow):
             self.statusBar().showMessage(_error_message(error))
             return
         self._show_project(project)
+        self._show_bom(self.workspace.bom)
         self.save_button.setEnabled(True)
 
     def _create_project(self) -> None:
@@ -128,6 +213,162 @@ class WorkbenchWindow(QMainWindow):
             return
         self._refresh_projects()
         self.statusBar().showMessage("项目内容已保存到服务端")
+
+    def _reload_bom(self) -> None:
+        try:
+            self.workspace.reload_bom()
+        except ApiError as error:
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self._show_bom(self.workspace.bom)
+        self.statusBar().showMessage("配件清单已从服务端重新加载")
+
+    def _save_production_count(self) -> None:
+        try:
+            count = self._positive_integer(self.production_set_count_input.text())
+            self.workspace.update_production_set_count(count)
+        except (ApiError, ValueError) as error:
+            self.statusBar().showMessage(
+                _error_message(error) if isinstance(error, ApiError) else f"生产套数无效：{error}"
+            )
+            return
+        self._show_bom(self.workspace.bom)
+        self.statusBar().showMessage("生产套数及配件总数量已保存到服务端")
+
+    def _create_component(self) -> None:
+        try:
+            quantity = self._positive_integer(self.component_quantity_input.text())
+            self.workspace.create_component(self._component_payload(quantity))
+        except (ApiError, ValueError, json.JSONDecodeError) as error:
+            self.statusBar().showMessage(
+                _error_message(error) if isinstance(error, ApiError) else f"配件信息无效：{error}"
+            )
+            return
+        self._show_bom(self.workspace.bom)
+        self.statusBar().showMessage("配件条目已保存到服务端")
+
+    def _save_component(self) -> None:
+        row = self.bom_table.currentRow()
+        if row < 0:
+            self.statusBar().showMessage("请先选择要编辑的配件条目")
+            return
+        try:
+            quantity = self._positive_integer(self.component_quantity_input.text())
+            entry_id = self.bom_table.item(row, 0).text()
+            selected_component = next(
+                component for component in self.workspace.bom["items"]
+                if component["entry_id"] == entry_id
+            )
+            selected_category = self.category_labels[self.component_category.currentText()]
+            if selected_category != selected_component["category"]:
+                raise ValueError("配件类别不可直接修改，请添加新条目后再移除旧条目")
+            self.workspace.update_component(
+                entry_id, self._component_payload(quantity, include_category=False)
+            )
+        except (ApiError, ValueError, json.JSONDecodeError) as error:
+            self.statusBar().showMessage(
+                _error_message(error) if isinstance(error, ApiError) else f"配件信息无效：{error}"
+            )
+            return
+        self._show_bom(self.workspace.bom)
+        self.statusBar().showMessage("所选配件条目已保存到服务端")
+
+    def _remove_component(self) -> None:
+        row = self.bom_table.currentRow()
+        if row < 0:
+            self.statusBar().showMessage("请先选择要移除的配件条目")
+            return
+        entry_id = self.bom_table.item(row, 0).text()
+        try:
+            self.workspace.remove_component(entry_id)
+        except ApiError as error:
+            self.statusBar().showMessage(_error_message(error))
+            return
+        self._show_bom(self.workspace.bom)
+        self.statusBar().showMessage("所选配件条目已明确移除")
+
+    def _component_payload(self, quantity: int, include_category: bool = True) -> dict:
+        specifications = json.loads(self.component_specifications_input.toPlainText() or "{}")
+        attributes = json.loads(self.component_attributes_input.toPlainText() or "{}")
+        if not isinstance(specifications, dict) or not isinstance(attributes, dict):
+            raise ValueError("规格和未计价属性须为 JSON 对象")
+        label = self.component_category.currentText()
+        component = {
+            "name": self.component_name_input.text(),
+            "quantity_per_set": quantity,
+            "quantity_unit": "dozen" if self.component_unit.currentText() == "打" else "piece",
+            "specifications": specifications,
+            "unpriced_attributes": attributes,
+        }
+        if include_category:
+            component["category"] = self.category_labels[label]
+        return component
+
+    def _show_bom(self, bom: dict) -> None:
+        self.production_set_count_input.setText(str(bom["production_set_count"]))
+        self.bom_table.clearSelection()
+        self.bom_table.setRowCount(len(bom["items"]))
+        for row, item in enumerate(bom["items"]):
+            label = next(
+                name for name, category in self.category_labels.items()
+                if category == item["category"]
+            )
+            values = [
+                item["entry_id"],
+                label,
+                item["name"],
+                json.dumps(
+                    {"fixed": item["specifications"], "unpriced": item["unpriced_attributes"]},
+                    ensure_ascii=False,
+                ),
+                str(item["quantity_per_set"]),
+                str(item["total_quantity"]),
+            ]
+            for column, value in enumerate(values):
+                self.bom_table.setItem(row, column, QTableWidgetItem(value))
+        if bom["items"]:
+            self.bom_table.selectRow(0)
+        else:
+            self.component_name_input.clear()
+            self.component_quantity_input.clear()
+            self.component_specifications_input.clear()
+            self.component_attributes_input.clear()
+            self.component_category.setEnabled(True)
+
+    def _load_selected_component(self) -> None:
+        row = self.bom_table.currentRow()
+        if row < 0:
+            self.component_category.setEnabled(True)
+            return
+        entry_id = self.bom_table.item(row, 0).text()
+        item = next(
+            (component for component in self.workspace.bom["items"]
+             if component["entry_id"] == entry_id),
+            None,
+        )
+        if item is None:
+            return
+        category = next(
+            label for label, value in self.category_labels.items()
+            if value == item["category"]
+        )
+        self.component_category.setCurrentText(category)
+        self.component_name_input.setText(item["name"])
+        self.component_quantity_input.setText(str(item["quantity_per_set"]))
+        self.component_unit.setCurrentText("个")
+        self.component_specifications_input.setPlainText(
+            json.dumps(item["specifications"], ensure_ascii=False, indent=2)
+        )
+        self.component_attributes_input.setPlainText(
+            json.dumps(item["unpriced_attributes"], ensure_ascii=False, indent=2)
+        )
+
+    @staticmethod
+    def _positive_integer(value: str) -> int:
+        number = int(value)
+        if number < 1:
+            raise ValueError("数量必须为正整数")
+        return number
 
     def _show_project(self, project: dict) -> None:
         self.name_input.setText(project["name"])
