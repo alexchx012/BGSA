@@ -12,6 +12,25 @@ export type AdminProject = {
   subject_id: string;
   created_at: string;
   updated_at: string;
+  quote_status: "none" | "current" | "outdated";
+  quote_rule_version: string | null;
+  quote_total_fen: number | null;
+};
+
+export type AdminDiagnostic = {
+  diagnostic_id: string;
+  subject_id: string;
+  project_id: string;
+  operation_id: string;
+  step_id: string;
+  model_name: string;
+  tool_name: string | null;
+  step_status: "completed" | "committed" | "failed";
+  project_version: number | null;
+  round_number: number;
+  elapsed_ms: number;
+  error_code: string | null;
+  created_at: string;
 };
 
 export type TrialPolicy = { enabled: boolean };
@@ -69,7 +88,7 @@ export async function request<T>(path: string, token?: string, body?: unknown): 
 
 export async function send<T>(
   path: string,
-  method: "POST" | "PUT" | "PATCH",
+  method: "DELETE" | "POST" | "PUT" | "PATCH",
   token: string,
   body?: unknown,
 ): Promise<T> {

@@ -5,6 +5,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     String,
@@ -130,6 +131,25 @@ class ConversationMessage(Base):
     step_id: Mapped[str] = mapped_column(String(128))
     role: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class AdminDiagnostic(Base):
+    __tablename__ = "admin_diagnostics"
+    __table_args__ = (Index("ix_admin_diagnostics_created_at", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("subjects.id"), index=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
+    operation_id: Mapped[str] = mapped_column(String(128))
+    step_id: Mapped[str] = mapped_column(String(128))
+    model_name: Mapped[str] = mapped_column(String(80))
+    tool_name: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    step_status: Mapped[str] = mapped_column(String(16))
+    project_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    round_number: Mapped[int] = mapped_column(Integer, default=0)
+    elapsed_ms: Mapped[int] = mapped_column(Integer)
+    error_code: Mapped[str | None] = mapped_column(String(80), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

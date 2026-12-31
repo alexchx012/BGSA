@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 
 import type {
   AccessKeyIssued,
+  AdminDiagnostic,
   AdminProject,
   QuoteRulePreview,
   QuoteRuleState,
@@ -27,6 +28,7 @@ function App() {
   const [trialEnabled, setTrialEnabled] = useState(false);
   const [subjects, setSubjects] = useState<AdminSubject[]>([]);
   const [projects, setProjects] = useState<AdminProject[]>([]);
+  const [diagnostics, setDiagnostics] = useState<AdminDiagnostic[]>([]);
   const [quotaDrafts, setQuotaDrafts] = useState<Record<string, string>>({});
   const [quoteRules, setQuoteRules] = useState<QuoteRuleState | null>(null);
   const [ruleDraftText, setRuleDraftText] = useState("");
@@ -38,15 +40,17 @@ function App() {
   const currentRuleVersion = quoteRules?.current_version;
 
   async function loadDashboard(sessionToken: string) {
-    const [policy, nextSubjects, nextProjects, ruleState] = await Promise.all([
+    const [policy, nextSubjects, nextProjects, nextDiagnostics, ruleState] = await Promise.all([
       request<TrialPolicy>("/admin/settings/trial", sessionToken),
       request<AdminSubject[]>("/admin/subjects", sessionToken),
       request<AdminProject[]>("/admin/projects", sessionToken),
+      request<AdminDiagnostic[]>("/admin/diagnostics?limit=100", sessionToken),
       request<QuoteRuleState>("/admin/quote-rules", sessionToken),
     ]);
     setTrialEnabled(policy.enabled);
     setSubjects(nextSubjects);
     setProjects(nextProjects);
+    setDiagnostics(nextDiagnostics);
     setQuoteRules(ruleState);
     setRuleDraftText(JSON.stringify(ruleState.draft_rules, null, 2));
     setQuotaDrafts(
@@ -127,6 +131,46 @@ function App() {
       ));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "访问主体更新失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSubject(subjectId: string) {
+    if (
+      !token ||
+      !window.confirm(
+        "删除该访问主体会一并删除其项目、对话、报价、变更、操作回执和诊断记录。此操作不可恢复。继续吗？",
+      )
+    ) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await send<void>(`/admin/subjects/${subjectId}`, "DELETE", token);
+      await loadDashboard(token);
+      setMessage("访问主体及其关联数据已按受控流程删除。");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "访问主体删除失败。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteProject(projectId: string) {
+    if (
+      !token ||
+      !window.confirm(
+        "删除此项目会一并删除其对话、报价、变更、操作回执和诊断记录。此操作不可恢复。继续吗？",
+      )
+    ) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      await send<void>(`/admin/projects/${projectId}`, "DELETE", token);
+      await loadDashboard(token);
+      setMessage("配置项目及其关联数据已按受控流程删除。");
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "配置项目删除失败。");
     } finally {
       setBusy(false);
     }
@@ -244,6 +288,7 @@ function App() {
     setOneTimeKey(null);
     setSubjects([]);
     setProjects([]);
+    setDiagnostics([]);
     setQuoteRules(null);
     setRulePreview(null);
     setRuleMessage("");
@@ -335,6 +380,7 @@ function App() {
         <p className="sidebar-caption">管理空间</p>
         <a className="nav-item active" href="#authorization">访问授权</a>
         <a className="nav-item" href="#projects">配置项目</a>
+        <a className="nav-item" href="#diagnostics">AI 诊断</a>
         <a className="nav-item" href="#quote-rules">报价规则</a>
         <div className="sidebar-footer">
           <span className="status-dot" />安全会话已连接
@@ -427,6 +473,7 @@ function App() {
                     <button className="link-button" disabled={busy} onClick={() => void updateSubject(subject.subject_id, {
                       status: subject.status === "active" ? "banned" : "active",
                     })} type="button">{subject.status === "active" ? "封禁" : "解除封禁"}</button>
+                    <button className="link-button danger-link" disabled={busy} onClick={() => void deleteSubject(subject.subject_id)} type="button">删除主体</button>
                   </div></td>
                 </tr>)}
                 {subjects.length === 0 && <tr><td className="empty-state" colSpan={6}>暂时没有访问主体。</td></tr>}
@@ -444,9 +491,43 @@ function App() {
             {projects.map((project) => <article className="project-row" key={project.project_id}>
               <div className="project-icon" aria-hidden="true">⌂</div>
               <div className="project-meta"><strong>{project.project_id}</strong><span>访问主体 {project.subject_id}</span></div>
+              <div className="project-meta"><strong>{project.quote_status === "current" ? "当前报价" : project.quote_status === "outdated" ? "待重算报价" : "尚无报价"}</strong><span>
+                {project.quote_total_fen === null ? "" : `${formatCurrency(project.quote_total_fen)} · ${project.quote_rule_version}`}
+              </span></div>
               <span className="project-updated">更新于 {project.updated_at}</span>
+              <button className="link-button danger-link" disabled={busy} onClick={() => void deleteProject(project.project_id)} type="button">删除此项目</button>
             </article>)}
             {projects.length === 0 && <p className="empty-state">还没有配置项目。</p>}
+          </div>
+        </section>
+        <section className="panel" id="diagnostics">
+          <div className="panel-heading">
+            <div><p className="section-kicker">白名单诊断 · 在线保留七天</p><h2>AI 运行状态</h2></div>
+            <span className="privacy-note">不显示对话、提示词、工具参数、模型响应或密钥</span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead><tr>
+                <th>时间</th><th>访问主体 / 项目</th><th>操作 / 步骤</th><th>模型 / 工具</th>
+                <th>轮次</th><th>状态</th><th>项目版本</th><th>耗时</th><th>标准错误码</th>
+              </tr></thead>
+              <tbody>
+                {diagnostics.map((diagnostic) => <tr key={diagnostic.diagnostic_id}>
+                  <td>{diagnostic.created_at}</td>
+                  <td><span className="subject-id">{diagnostic.subject_id}</span><br />
+                    <span className="subject-id">{diagnostic.project_id}</span></td>
+                  <td><span className="subject-id">{diagnostic.operation_id}</span><br />
+                    <span className="subject-id">{diagnostic.step_id}</span></td>
+                  <td>{diagnostic.model_name}<br />{diagnostic.tool_name ?? "对话"}</td>
+                  <td>{diagnostic.round_number}</td>
+                  <td>{diagnostic.step_status}</td>
+                  <td>{diagnostic.project_version ?? "—"}</td>
+                  <td>{diagnostic.elapsed_ms} ms</td>
+                  <td>{diagnostic.error_code ?? "—"}</td>
+                </tr>)}
+                {diagnostics.length === 0 && <tr><td className="empty-state" colSpan={9}>七天内没有诊断记录。</td></tr>}
+              </tbody>
+            </table>
           </div>
         </section>
         <section className="panel quote-rule-panel" id="quote-rules">

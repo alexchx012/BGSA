@@ -14,6 +14,7 @@ describe("administrator access management", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("forces an initial password change before showing the dashboard", async () => {
@@ -21,6 +22,7 @@ describe("administrator access management", () => {
       .mockResolvedValueOnce(jsonResponse({ access_token: "admin-session", must_change_password: true }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(jsonResponse({ enabled: true }))
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }));
@@ -55,6 +57,7 @@ describe("administrator access management", () => {
         },
       ]))
       .mockResolvedValueOnce(jsonResponse([{ project_id: "project-1", subject_id: "subject-1" }]))
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }))
       .mockResolvedValueOnce(jsonResponse({
         key_id: "key-1",
@@ -64,6 +67,7 @@ describe("administrator access management", () => {
       .mockResolvedValueOnce(jsonResponse({ enabled: false }))
       .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse([{ project_id: "project-1", subject_id: "subject-1" }]))
+      .mockResolvedValueOnce(jsonResponse([]))
       .mockResolvedValueOnce(jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -107,6 +111,7 @@ describe("administrator access management", () => {
       }
       if (path === "/admin/settings/trial") return jsonResponse({ enabled: true });
       if (path === "/admin/subjects" || path === "/admin/projects") return jsonResponse([]);
+      if (path === "/admin/diagnostics?limit=100") return jsonResponse([]);
       if (path === "/admin/quote-rules") {
         return jsonResponse({
           ...state,
@@ -181,5 +186,96 @@ describe("administrator access management", () => {
       expect(currentVersionRow).toHaveTextContent("当前");
     });
     expect(fetchMock.mock.calls.some(([path]) => path === "/admin/quote-rules/publish")).toBe(true);
+  });
+
+  it("shows only diagnostic allowlist fields and confirms scoped project deletion", async () => {
+    let projectIsDeleted = false;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const method = init?.method ?? "GET";
+      if (path === "/admin/auth/session") {
+        return jsonResponse({ access_token: "admin-session", must_change_password: false });
+      }
+      if (path === "/admin/settings/trial") return jsonResponse({ enabled: true });
+      if (path === "/admin/subjects") {
+        return jsonResponse([{
+          subject_id: "subject-1",
+          project_limit: 1,
+          projects_created: 1,
+          status: "active",
+          created_at: "2026-12-31T00:00:00+00:00",
+          access_key: null,
+        }]);
+      }
+      if (path === "/admin/projects" && method === "GET") {
+        return jsonResponse(projectIsDeleted ? [] : [{
+          project_id: "project-1",
+          subject_id: "subject-1",
+          created_at: "2026-12-31T00:00:00+00:00",
+          updated_at: "2026-12-31T00:00:00+00:00",
+          quote_status: "current",
+          quote_rule_version: "simulated-v1",
+          quote_total_fen: 12000,
+        }]);
+      }
+      if (path === "/admin/diagnostics?limit=100") {
+        return jsonResponse(projectIsDeleted ? [] : [{
+          diagnostic_id: "diagnostic-1",
+          subject_id: "subject-1",
+          project_id: "project-1",
+          operation_id: "operation-1",
+          step_id: "step-1",
+          model_name: "deepseek-flash",
+          tool_name: "add_component",
+          step_status: "committed",
+          project_version: 2,
+          round_number: 1,
+          elapsed_ms: 42,
+          error_code: null,
+          created_at: "2026-12-31T00:00:00+00:00",
+          conversation: "PRIVATE_CONVERSATION_BODY",
+          prompt: "PRIVATE_MODEL_PROMPT",
+          tool_arguments: "PRIVATE_TOOL_ARGUMENTS",
+          model_response: "PRIVATE_MODEL_RESPONSE",
+          api_key: "PRIVATE_API_KEY",
+        }]);
+      }
+      if (path === "/admin/quote-rules") {
+        return jsonResponse({
+          current_version: "simulated-v1",
+          current_rules: {},
+          draft_rules: {},
+          draft_based_on_version: "simulated-v1",
+          versions: [],
+        });
+      }
+      if (path === "/admin/projects/project-1" && method === "DELETE") {
+        projectIsDeleted = true;
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ detail: { code: "unexpected_test_request" } }, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    render(<App />);
+    fireEvent.change(screen.getByLabelText("管理员账号"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "secure-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+
+    expect(await screen.findByRole("heading", { name: "AI 运行状态" })).toBeInTheDocument();
+    expect(await screen.findByText(/deepseek-flash/)).toBeInTheDocument();
+    expect(screen.getByText(/add_component/)).toBeInTheDocument();
+    expect(
+      screen.queryByText(/PRIVATE_(CONVERSATION_BODY|MODEL_PROMPT|TOOL_ARGUMENTS|MODEL_RESPONSE|API_KEY)/),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("不显示对话、提示词、工具参数、模型响应或密钥")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "删除此项目" }));
+    expect(confirmation).toHaveBeenCalledWith(expect.stringContaining("对话、报价、变更、操作回执和诊断记录"));
+    await waitFor(() => expect(screen.queryByText("project-1")).not.toBeInTheDocument());
+    expect(fetchMock.mock.calls.some(([path, init]) => (
+      path === "/admin/projects/project-1" && init?.method === "DELETE"
+    ))).toBe(true);
   });
 });

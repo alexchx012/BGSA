@@ -125,6 +125,12 @@ def test_fluent_workbench_sends_and_displays_persisted_chat():
 
     window.send_chat_button.click()
 
+    assert api.sent is None
+    assert "发送前请先阅读" in window.statusBar().currentMessage()
+    assert "七天" in window.chat_privacy_notice.text()
+    window.chat_privacy_acknowledgement.setChecked(True)
+    window.send_chat_button.click()
+
     assert window.chat_input.toPlainText() == ""
     assert "Add a card deck" in window.chat_history.toPlainText()
     assert "Please specify the material." in window.chat_history.toPlainText()
