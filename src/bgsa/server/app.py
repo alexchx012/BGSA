@@ -378,8 +378,17 @@ def validate_chat_field_sources(
         return {"error": "invalid_provenance", "pending": [], "assumed": []}
     if pending:
         fields = list(dict.fromkeys(path.rsplit(".", 1)[-1] for path in pending))
-        return {"error": None, "pending": fields, "assumed": assumed}
-    return {"error": None, "pending": [], "assumed": assumed}
+        return {"error": None, "pending": fields, "pending_paths": pending, "assumed": assumed}
+    return {"error": None, "pending": [], "pending_paths": [], "assumed": assumed}
+
+
+def chat_candidate_field_value(arguments: dict[str, Any], path: str) -> Any:
+    value: Any = arguments
+    for part in path.split("."):
+        if not isinstance(value, dict):
+            return None
+        value = value.get(part)
+    return value
 
 
 def safe_validation_field_errors(error: ValidationError) -> list[dict[str, str]]:
@@ -1555,11 +1564,26 @@ def create_app(
         ]
         tool_write_count = 0
 
-        turn = ChatTurn(project.version)
+        quote_rule_state = ensure_quote_rule_state(session)
+        current_bom = project_bom(project)
+        project_content = project.content if isinstance(project.content, dict) else {}
+        current_quote_id = project_content.get("current_quote_id")
+        current_quote = session.get(Quote, current_quote_id) if current_quote_id else None
+        current_quote_is_valid = (
+            current_quote is not None
+            and current_quote.project_id == project.id
+            and current_quote.rule_version == quote_rule_state.current_version
+            and current_quote.input_snapshot == quote_input_snapshot(current_bom)
+            and not quote_blockers(current_bom)
+        )
+        turn = ChatTurn(
+            project.version,
+            quote=quote_view(current_quote, True) if current_quote_is_valid else None,
+        )
         context = {
             "project_version": project.version,
-            "quote_rule_version": ensure_quote_rule_state(session).current_version,
-            "bom": project_bom(project),
+            "quote_rule_version": quote_rule_state.current_version,
+            "bom": current_bom,
             "history": history[-12:],
             "current_user_message": payload.message,
         }
@@ -1616,8 +1640,12 @@ def create_app(
             if validation["error"]:
                 return {"error": validation["error"]}, False
             if validation["pending"]:
+                candidate_fields = {
+                    path: chat_candidate_field_value(arguments, path)
+                    for path in validation["pending_paths"]
+                }
                 return {
-                    "pending": True,
+                    "pending": {"tool": name, "fields": candidate_fields},
                     "type": "confirmation",
                     "fields": validation["pending"],
                 }, False

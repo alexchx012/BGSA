@@ -12,6 +12,15 @@ MAX_TOOL_CALLS = 5
 MAX_TOOL_ATTEMPTS = 3
 RESPONSE_CONTRACT_VERSION = 1
 
+
+def _field_sources_schema(description: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "description": description,
+        "additionalProperties": {"type": "string", "enum": ["explicit", "inferred", "assumed"]},
+    }
+
+
 TOOL_SCHEMAS = [
     {
         "type": "function",
@@ -47,11 +56,9 @@ TOOL_SCHEMAS = [
                         "type": "object",
                         "description": "只填写所选类别的固定键：card 为 size/material/finish 字符串；die 为 face_count 正整数、size/material 字符串；wooden_piece 为 shape/size/color 字符串；game_board 为 size/thickness/fold_type 字符串；box 为 size/box_type/material 字符串；rulebook 为 size 字符串、page_count 正整数、binding 字符串；other 仅为 size/description 字符串。创建标准类别时，必须先从客户处获得该类别所有报价阻塞规格，例如 card 必须同时明确 size 和 material；缺任一项先询问，不调用 add_component。die.face_count 必须是 JSON 整数，例如 6。普通纸可规范为 material=paper。尺寸必须有明确规格值，不能把“最大”“最小”写为 size 字段值。",
                     },
-                    "field_sources": {
-                        "type": "object",
-                        "description": "为每个提供字段标注来源，使用 category、name、quantity_per_set、specifications.size 等字段路径。",
-                        "additionalProperties": {"type": "string", "enum": ["explicit", "inferred", "assumed"]},
-                    },
+                    "field_sources": _field_sources_schema(
+                        "为每个提供字段标注来源，使用 category、name、quantity_per_set、specifications.size 等字段路径。"
+                    ),
                     "unpriced_attributes": {
                         "type": "object",
                         "description": "仅记录客户明确说明且不参与报价的工艺属性。不得用它保存缺少币种或计价单位的金额。",
@@ -104,11 +111,9 @@ TOOL_SCHEMAS = [
                         "type": "object",
                         "description": "只更新目标类别的有效固定字段。普通纸可规范为 material=paper。尺寸必须有明确规格值，不得写入含糊的最大或最小。",
                     },
-                    "field_sources": {
-                        "type": "object",
-                        "description": "标注 entry_id 与每个提供字段的来源，字段路径示例 specifications.material。",
-                        "additionalProperties": {"type": "string", "enum": ["explicit", "inferred", "assumed"]},
-                    },
+                    "field_sources": _field_sources_schema(
+                        "标注 entry_id 与每个提供字段的来源，字段路径示例 specifications.material。"
+                    ),
                     "unpriced_attributes": {
                         "type": "object",
                         "description": "仅记录客户明确说明且不参与报价的工艺属性。不得保存不完整金额。",
@@ -140,11 +145,9 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "entry_id": {"type": "string"},
-                    "field_sources": {
-                        "type": "object",
-                        "description": "为 entry_id 标注 explicit、inferred 或 assumed 来源。",
-                        "additionalProperties": {"type": "string", "enum": ["explicit", "inferred", "assumed"]},
-                    },
+                    "field_sources": _field_sources_schema(
+                        "为 entry_id 标注 explicit、inferred 或 assumed 来源。"
+                    ),
                 },
                 "required": ["entry_id", "field_sources"],
                 "additionalProperties": False,
@@ -258,6 +261,16 @@ REPAIRABLE = {
 }
 
 
+def _normalise_tool_error(error: Any) -> str | None:
+    if isinstance(error, dict):
+        error = error.get("code")
+    if error is None:
+        return None
+    if not isinstance(error, str) or error not in ERROR_MESSAGES:
+        return "tool_operation_failed"
+    return error
+
+
 @dataclass
 class ChatTurn:
     version: int
@@ -304,7 +317,14 @@ class ChatTurn:
     def question(self, kind: str, fields: list[str], pending: dict | None = None) -> dict:
         verb = "请确认" if kind == "confirmation" else "请说明"
         labels = "、".join(FIELD_LABELS[key] for key in fields)
-        return self.response(kind, f"{verb}{labels}。", fields=fields, pending=pending)
+        message = f"{verb}{labels}。"
+        if isinstance(pending, dict) and isinstance(pending.get("fields"), dict):
+            summary = "、".join(
+                f"{FIELD_LABELS.get(path.rsplit('.', 1)[-1], '字段')}={value}"
+                for path, value in pending["fields"].items()
+            )
+            message = f"根据现有信息推断的候选值为{summary}，{message}"
+        return self.response(kind, message, fields=fields, pending=pending)
 
     def finish(self, content: str, repairing: bool) -> dict:
         if not content.strip():
@@ -342,14 +362,9 @@ class ChatTurn:
 
     def record(self, name: str, result: dict, committed: bool, number: int,
                attempt: int, elapsed_ms: int) -> None:
-        error = result.get("error")
-        if isinstance(error, dict):
-            error = error.get("code")
-        if error is not None and not isinstance(error, str):
-            error = "tool_operation_failed"
-        if error and error not in ERROR_MESSAGES:
-            error = "tool_operation_failed"
+        error = _normalise_tool_error(result.get("error"))
         result["error"] = error
+        previous_version = self.version
         self.version = result.get("project_version", self.version)
         step = {
             "tool": name, "round": number, "attempt": attempt, "project_version": self.version,
@@ -359,7 +374,9 @@ class ChatTurn:
         if "pending" in result:
             step["status"] = "pending"
         elif committed:
-            self.stale = self.stale or self.quote is not None
+            self.stale = self.stale or (
+                self.quote is not None and self.version != previous_version
+            )
             self.configuration = None
             self.quote = None
             step.update({key: result[key] for key in ("step_id", "field_sources", "entry_id") if key in result})
@@ -423,13 +440,7 @@ def run_chat_turn(
             result, committed = {"error": "tool_operation_failed"}, False
         elapsed_ms = int((perf_counter() - started) * 1000)
         turn.record(name, result, committed, completed + 1, attempts, elapsed_ms)
-        error = result.get("error")
-        if isinstance(error, dict):
-            error = error.get("code")
-        if error is not None and not isinstance(error, str):
-            error = "tool_operation_failed"
-        if error and error not in ERROR_MESSAGES:
-            error = "tool_operation_failed"
+        error = _normalise_tool_error(result.get("error"))
         if error not in {"invalid_arguments", "invalid_provenance"}:
             turn.parsed += 1
         if "pending" in result:

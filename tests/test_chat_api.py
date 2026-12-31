@@ -221,6 +221,10 @@ def test_inferred_blocking_specification_requires_confirmation(tmp_path):
     assert response.status_code == 200
     assert response.json()["response"]["type"] == "confirmation"
     assert response.json()["response"]["fields"] == ["size"]
+    assert response.json()["response"]["pending"]["fields"] == {
+        "specifications.size": "standard"
+    }
+    assert "standard" in response.json()["answer"]
     assert bom["project_version"] == 1
     assert bom["items"] == []
 
@@ -321,6 +325,58 @@ def test_assumed_nonblocking_field_is_exposed_as_quote_assumption(tmp_path):
     assumption = preview.json()["line_items"][0]["assumptions"][0]
     assert assumption["field"] == "finish"
     assert assumption["reason"] == "客户尚未确认，该非阻塞字段作为报价假设"
+
+
+def test_committed_write_marks_persisted_quote_stale(tmp_path):
+    model = ScriptedModel([
+        AIMessage(content="", tool_calls=[{
+            "name": "update_component",
+            "args": {"entry_id": "placeholder", "name": "角色牌组"},
+            "id": "update-after-quote",
+        }]),
+        final("committed"),
+    ])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'stale-quote-after-chat-write.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        created = client.post(
+            f"/projects/{project_id}/components",
+            headers={**headers, **write_headers()},
+            json={
+                "expected_version": 1, "category": "card", "name": "主牌组",
+                "quantity_per_set": 54,
+                "specifications": {"size": "standard", "material": "paper"},
+            },
+        ).json()
+        quote = client.post(
+            f"/projects/{project_id}/quotes",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 2},
+        )
+        quote_version = quote.json()["project_version"]
+        model.responses = iter([
+            AIMessage(content="", tool_calls=[{
+                "name": "update_component",
+                "args": {"entry_id": created["entry_id"], "name": "角色牌组"},
+                "id": "update-after-quote",
+            }]),
+            final("committed"),
+        ])
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": quote_version, "message": "更改主牌组名称"},
+        )
+
+    assert quote.status_code == 201
+    assert response.status_code == 200
+    assert response.json()["response"]["quote_stale"] is True
+    assert "报价已过期" in response.json()["answer"]
 
 
 class FailingModel(ScriptedModel):
