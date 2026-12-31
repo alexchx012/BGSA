@@ -146,23 +146,65 @@ def load_resumable_report(
     if output_path.is_file():
         try:
             previous = json.loads(output_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            previous = {}
+        except (OSError, ValueError) as error:
+            raise ValueError(
+                f"Existing evaluation checkpoint is unreadable: {output_path}"
+            ) from error
+        if not isinstance(previous, dict):
+            raise ValueError(
+                f"Existing evaluation checkpoint must contain a JSON object: {output_path}"
+            )
         same_run = (
             previous.get("model") == model_name
             and previous.get("base_url") == base_url
             and previous.get("scenario_count") == len(scenarios)
             and previous.get("scenario_fingerprint") == fingerprint
         )
-        if same_run:
-            configured_ids = {scenario["id"] for scenario in scenarios}
-            previous["scenarios"] = [
-                result
-                for result in previous.get("scenarios", [])
-                if result.get("id") in configured_ids and "passed" in result
-            ]
-            previous["status"] = "in_progress"
-            return previous
+        if not same_run:
+            raise ValueError(
+                f"Existing evaluation checkpoint is incompatible with this run: {output_path}"
+            )
+
+        if previous.get("status") not in {"in_progress", "completed", "not_run"}:
+            raise ValueError(
+                f"Existing evaluation checkpoint has an invalid status: {output_path}"
+            )
+
+        configured_ids = {scenario["id"] for scenario in scenarios}
+        previous_results = previous.get("scenarios")
+        if not isinstance(previous_results, list):
+            raise ValueError(
+                f"Existing evaluation checkpoint has invalid scenario results: {output_path}"
+            )
+        seen_ids = set()
+        for result in previous_results:
+            if not isinstance(result, dict) or result.get("id") not in configured_ids:
+                raise ValueError(
+                    f"Existing evaluation checkpoint has an unknown scenario result: {output_path}"
+                )
+            if result["id"] in seen_ids:
+                raise ValueError(
+                    f"Existing evaluation checkpoint has duplicate scenario results: {output_path}"
+                )
+            seen_ids.add(result["id"])
+            is_evaluation_result = type(result.get("passed")) is bool
+            is_not_run_result = (
+                previous["status"] == "not_run"
+                and result.get("status") == "not_run"
+            )
+            if not is_evaluation_result and not is_not_run_result:
+                raise ValueError(
+                    f"Existing evaluation checkpoint has an invalid scenario result: {output_path}"
+                )
+        if previous["status"] == "completed" and seen_ids != configured_ids:
+            raise ValueError(
+                f"Completed evaluation checkpoint is missing scenario results: {output_path}"
+            )
+
+        previous["scenarios"] = [
+            result for result in previous_results if "passed" in result
+        ]
+        return previous
 
     return {
         "evaluated_at": now.isoformat(timespec="seconds"),
@@ -501,6 +543,9 @@ def count_money_violations(
 def extract_money_amounts(text: str) -> list[int]:
     result = []
     for match in MONEY_PATTERN.finditer(text):
+        context = text[max(0, match.start() - 12) : match.start()]
+        if any(marker in context for marker in ("例如", "比如", "示例", "例如：", "比如：")):
+            continue
         amount = match.group(1) or match.group(2)
         value_fen = int((Decimal(amount.replace(",", "")) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
         result.append(value_fen)
