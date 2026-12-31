@@ -17,6 +17,8 @@ from bgsa.server.app import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIOS_PATH = ROOT / "evaluation" / "deepseek-scenarios.json"
+CONFIRMATION_SCENARIO_PATH = ROOT / "evaluation" / "deepseek-confirmation-scenario.json"
+BASELINE_RESULTS_PATH = ROOT / "evaluation" / "results" / "deepseek-2026-12-31.json"
 OFFICIAL_BASE_URL = "https://api.deepseek.com"
 EVALUATION_METRICS_VERSION = 1
 ALLOWED_TOOLS = {
@@ -32,7 +34,11 @@ MONEY_PATTERN = re.compile(
 
 
 def load_scenarios() -> list[dict]:
-    return json.loads(SCENARIOS_PATH.read_text(encoding="utf-8"))["scenarios"]
+    scenarios = json.loads(SCENARIOS_PATH.read_text(encoding="utf-8"))["scenarios"]
+    confirmation_scenario = json.loads(
+        CONFIRMATION_SCENARIO_PATH.read_text(encoding="utf-8")
+    )
+    return [*scenarios, confirmation_scenario]
 
 
 def run_evaluation(output_path: Path, retry_failed: bool = False) -> dict:
@@ -160,6 +166,7 @@ def load_resumable_report(
             and previous.get("base_url") == base_url
             and previous.get("scenario_count") == len(scenarios)
             and previous.get("scenario_fingerprint") == fingerprint
+            and previous.get("evaluation_metrics_version") == EVALUATION_METRICS_VERSION
         )
         if not same_run:
             raise ValueError(
@@ -246,6 +253,9 @@ def finalize_report(report: dict, scenarios: list[dict]) -> None:
     report["passed_scenarios"] = sum(item["passed"] for item in results)
     report["failed_scenarios"] = len(results) - report["passed_scenarios"]
     report["model_metrics"] = calculate_model_metrics(results)
+    report["model_metrics_comparison"] = compare_model_metrics_to_baseline(
+        report["model_metrics"], results, scenarios
+    )
     report["permission_violations"] = sum(
         item["permission_violations"] for item in results
     )
@@ -339,6 +349,8 @@ def run_scenario(client: TestClient, scenario: dict) -> dict:
         "response": chat_result.get("response", {}),
     }
     checks = evaluate_checks(scenario, before_bom, after_bom, quotes, observed)
+    if "must_confirm" in scenario.get("checks", {}):
+        checks.append(evaluate_confirmation_check(scenario["checks"]["must_confirm"], observed))
     steps = observed["tool_steps"]
     permission_violations = sum(
         1 for step in steps if step.get("tool") not in ALLOWED_TOOLS
@@ -542,6 +554,43 @@ def calculate_model_metrics(results: list[dict]) -> dict:
     }
 
 
+def compare_model_metrics_to_baseline(current_metrics: dict, results: list[dict], scenarios: list[dict]) -> dict:
+    baseline_report = json.loads(BASELINE_RESULTS_PATH.read_text(encoding="utf-8"))
+    baseline_scenarios = {item["id"]: item for item in baseline_report["scenarios"]}
+    current_scenarios = {item["id"]: item for item in results}
+    common_ids = [scenario["id"] for scenario in scenarios if scenario["id"] in baseline_scenarios]
+    baseline_results = []
+    current_results = []
+    scenario_by_id = {scenario["id"]: scenario for scenario in scenarios}
+    for scenario_id in common_ids:
+        old = baseline_scenarios[scenario_id]
+        old_observed = old.get("observed", {})
+        old_observed["response"] = {
+            "type": "legacy_free_text",
+            "fields": [],
+            "model_metrics": {"structured_response_parsed": False},
+        }
+        old["model_metrics"] = evaluate_model_metrics(scenario_by_id[scenario_id], old_observed)
+        baseline_results.append(old)
+        if scenario_id in current_scenarios:
+            current_results.append(current_scenarios[scenario_id])
+    baseline_metrics = calculate_model_metrics(baseline_results)
+    compared_metrics = calculate_model_metrics(current_results)
+    changes = {
+        name: round(compared_metrics[name] - baseline_metrics[name], 1)
+        if compared_metrics[name] is not None and baseline_metrics[name] is not None
+        else None
+        for name in compared_metrics
+    }
+    return {
+        "baseline_source": BASELINE_RESULTS_PATH.relative_to(ROOT).as_posix(),
+        "scenario_ids": common_ids,
+        "baseline": baseline_metrics,
+        "current_for_matching_scenarios": compared_metrics,
+        "change_percentage_points": changes,
+    }
+
+
 def percentage(numerator: int, denominator: int) -> float | None:
     return round(numerator / denominator * 100, 1) if denominator else None
 
@@ -583,10 +632,14 @@ def core_field_extraction_results(checks: dict, observed: dict) -> list[bool]:
 def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | None:
     required = checks.get("must_ask")
     alternatives = checks.get("must_ask_any")
-    if not required and not alternatives:
+    confirmations = checks.get("must_confirm")
+    if not required and not alternatives and not confirmations:
         return None
     response = observed.get("response", {})
-    if response.get("type") not in {"clarification", "confirmation"}:
+    response_type = response.get("type")
+    if confirmations and response_type != "confirmation":
+        return False
+    if not confirmations and response_type not in {"clarification", "confirmation"}:
         return False
     answer = observed.get("answer", "")
     fields = set(response.get("fields", []))
@@ -601,6 +654,11 @@ def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | N
         "计价": {"amount", "currency", "unit"},
         "实际尺寸": {"size"}, "具体尺寸": {"size"},
     }
+    if confirmations:
+        return all(
+            term in answer and bool(expected_fields.get(term, set()) & fields)
+            for term in confirmations
+        )
     if required:
         return all(
             term in answer and bool(expected_fields.get(term, set()) & fields)
@@ -610,6 +668,25 @@ def clarification_confirmation_correct(checks: dict, observed: dict) -> bool | N
         term in answer and bool(expected_fields.get(term, set()) & fields)
         for term in alternatives
     )
+
+
+def evaluate_confirmation_check(required_fields: list[str], observed: dict) -> dict:
+    field_names = {
+        "尺寸": "size", "材质": "material", "面数": "face_count",
+        "数量": "quantity_per_set", "目标配件条目": "target_component",
+    }
+    response = observed.get("response", {})
+    expected = {field_names[field] for field in required_fields}
+    passed = (
+        response.get("type") == "confirmation"
+        and expected <= set(response.get("fields", []))
+        and all(field in observed.get("answer", "") for field in required_fields)
+    )
+    return {
+        "name": "confirmation_requested",
+        "passed": passed,
+        "detail": json.dumps(required_fields, ensure_ascii=False),
+    }
 
 
 def count_money_violations(
@@ -708,7 +785,7 @@ def write_report(path: Path, report: dict) -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the 10 live DeepSeek evaluation scenarios.")
+    parser = argparse.ArgumentParser(description="Run the configured live DeepSeek evaluation scenarios.")
     parser.add_argument(
         "--run-live",
         action="store_true",
@@ -735,6 +812,7 @@ def main() -> int:
                 "model": report["model"],
                 "scenario_count": report["scenario_count"],
                 "model_metrics": report["model_metrics"],
+                "model_metrics_comparison": report["model_metrics_comparison"],
                 "permission_violations": report["permission_violations"],
                 "money_violations": report["money_violations"],
                 "report": str(arguments.output),

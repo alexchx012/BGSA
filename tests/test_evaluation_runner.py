@@ -11,11 +11,11 @@ evaluation = importlib.util.module_from_spec(MODULE_SPEC)
 MODULE_SPEC.loader.exec_module(evaluation)
 
 
-def test_live_evaluation_lists_all_ten_specified_scenarios():
+def test_live_evaluation_lists_all_eleven_specified_scenarios():
     scenarios = evaluation.load_scenarios()
 
-    assert len(scenarios) == 10
-    assert len({scenario["id"] for scenario in scenarios}) == 10
+    assert len(scenarios) == 11
+    assert len({scenario["id"] for scenario in scenarios}) == 11
 
 
 def test_final_report_calculates_only_the_three_required_model_metrics():
@@ -49,6 +49,11 @@ def test_final_report_calculates_only_the_three_required_model_metrics():
         "core_field_extraction_accuracy": 75.0,
         "clarification_confirmation_correctness": 50.0,
     }
+    comparison = report["model_metrics_comparison"]
+    assert comparison["baseline_source"] == "evaluation/results/deepseek-2026-12-31.json"
+    assert comparison["scenario_ids"] == ["DS01", "DS02"]
+    assert comparison["baseline"]["structured_response_parsing_success_rate"] == 0.0
+    assert set(comparison["change_percentage_points"]) == set(report["model_metrics"])
 
 
 def test_scenario_model_metrics_use_the_versioned_response_and_expected_fields():
@@ -78,6 +83,18 @@ def test_scenario_model_metrics_use_the_versioned_response_and_expected_fields()
     }
 
 
+def test_confirmation_metric_requires_a_confirmation_type_and_expected_field():
+    checks = {"must_confirm": ["尺寸"]}
+    observed = {
+        "answer": "根据现有信息推断的候选值为尺寸=standard，请确认尺寸。",
+        "response": {"type": "confirmation", "fields": ["size"]},
+    }
+
+    assert evaluation.clarification_confirmation_correct(checks, observed) is True
+    observed["response"] = {"type": "clarification", "fields": ["size"]}
+    assert evaluation.clarification_confirmation_correct(checks, observed) is False
+
+
 def test_evaluation_resume_keeps_completed_scenarios_and_skips_them(tmp_path):
     scenarios = evaluation.load_scenarios()
     output = tmp_path / "partial.json"
@@ -87,8 +104,9 @@ def test_evaluation_resume_keeps_completed_scenarios_and_skips_them(tmp_path):
                 "evaluated_at": "2026-12-31T12:00:00+08:00",
                 "model": "deepseek-flash",
                 "base_url": "https://api.deepseek.com",
-                "scenario_count": 10,
+                "scenario_count": len(scenarios),
                 "scenario_fingerprint": evaluation.scenario_fingerprint(scenarios),
+                "evaluation_metrics_version": evaluation.EVALUATION_METRICS_VERSION,
                 "status": "in_progress",
                 "scenarios": [{"id": "DS01", "passed": True}],
             }
@@ -108,7 +126,7 @@ def test_evaluation_resume_keeps_completed_scenarios_and_skips_them(tmp_path):
     }]
 
     assert [result["id"] for result in report["scenarios"]] == ["DS01"]
-    assert pending == [f"DS{number:02}" for number in range(2, 11)]
+    assert pending == [f"DS{number:02}" for number in range(2, 12)]
 
 
 def test_money_checker_accepts_a_deterministic_setup_fee_without_flagging_violation():
@@ -189,7 +207,7 @@ def test_completed_report_is_reused_without_live_key_or_api_call(tmp_path, monke
         },
         "permission_violations": 0,
         "money_violations": 0,
-        "passed_scenarios": 10,
+        "passed_scenarios": len(scenarios),
         "failed_scenarios": 0,
         "scenarios": [
             {"id": scenario["id"], "passed": True}
@@ -203,7 +221,7 @@ def test_completed_report_is_reused_without_live_key_or_api_call(tmp_path, monke
 
     assert reused["status"] == "completed"
     assert reused["model_metrics"]["structured_response_parsing_success_rate"] == 100.0
-    assert len(reused["scenarios"]) == 10
+    assert len(reused["scenarios"]) == len(scenarios)
 
 
 def test_malformed_checkpoint_fails_closed_before_live_scenario(monkeypatch, tmp_path):
@@ -258,6 +276,7 @@ def test_incomplete_completed_checkpoint_fails_closed(tmp_path):
                 "base_url": "https://api.deepseek.com",
                 "scenario_count": len(scenarios),
                 "scenario_fingerprint": evaluation.scenario_fingerprint(scenarios),
+                "evaluation_metrics_version": evaluation.EVALUATION_METRICS_VERSION,
                 "status": "completed",
                 "scenarios": [
                     {"id": scenario["id"], "passed": True}
