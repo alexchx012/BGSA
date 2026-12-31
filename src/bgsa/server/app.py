@@ -40,6 +40,7 @@ from bgsa.server.database import (
     ConfigurationChange,
     ConversationMessage,
     CustomerSession,
+    PendingChatCandidate,
     OperationReceipt,
     Project,
     Quote,
@@ -71,7 +72,7 @@ from bgsa.server.quotes import (
     quote_input_snapshot,
 )
 from bgsa.server.quote_options import build_quote_options
-from bgsa.server.chat import ChatTurn, run_chat_turn
+from bgsa.server.chat import ChatTurn, ConfirmedCandidateModel, run_chat_turn
 
 
 load_dotenv()
@@ -90,7 +91,10 @@ DIAGNOSTIC_TOOL_NAMES = {
 }
 DIAGNOSTIC_ERROR_CODES = {
     "component_not_found",
+    "project_not_found",
     "component_update_required",
+    "access_denied",
+    "pending_candidate_stale",
     "idempotency_conflict",
     "invalid_component_specification",
     "project_version_conflict",
@@ -384,6 +388,48 @@ def validate_chat_field_sources(
     return {"error": None, "pending": [], "pending_paths": [], "assumed": assumed}
 
 
+def customer_session_is_current(session: Session, customer: CustomerPrincipal) -> bool:
+    if customer.session is None:
+        return False
+    session_id = customer.session.id
+    current = session.scalar(
+        select(CustomerSession)
+        .where(CustomerSession.id == session_id)
+        .execution_options(populate_existing=True)
+    )
+    if current is None or current.revoked or current.subject_id != customer.subject.id:
+        return False
+    subject_state = session.scalar(
+        select(SubjectAccess.status).where(
+            SubjectAccess.subject_id == customer.subject.id
+        )
+    )
+    if subject_state == "banned":
+        return False
+    if current.access_key_id is None:
+        return True
+    key = session.scalar(
+        select(AccessKey)
+        .where(AccessKey.id == current.access_key_id)
+        .execution_options(populate_existing=True)
+    )
+    return bool(
+        key is not None
+        and key.status == "active"
+        and key.generation == current.access_key_generation
+    )
+
+
+def chat_confirmation_message(message: str) -> bool:
+    normalized = "".join(message.split()).strip("。.!！")
+    return normalized in {"确认", "确认候选值", "按候选值提交", "按这个提交"}
+
+
+def chat_cancel_candidate_message(message: str) -> bool:
+    normalized = "".join(message.split()).strip("。.!！")
+    return normalized in {"取消", "取消候选操作", "不确认", "重新选择"}
+
+
 def chat_candidate_field_value(arguments: dict[str, Any], path: str) -> Any:
     value: Any = arguments
     for part in path.split("."):
@@ -414,6 +460,9 @@ def safe_validation_field_errors(error: ValidationError) -> list[dict[str, str]]
 
 def delete_project_data(session: Session, project_id: str) -> None:
     session.execute(delete(AdminDiagnostic).where(AdminDiagnostic.project_id == project_id))
+    session.execute(
+        delete(PendingChatCandidate).where(PendingChatCandidate.project_id == project_id)
+    )
     session.execute(
         delete(ConversationMessage).where(ConversationMessage.project_id == project_id)
     )
@@ -1497,11 +1546,12 @@ def create_app(
         project_id: str,
         payload: ChatRequest,
         request: Request,
-        subject: Subject = Depends(current_subject),
+        customer: CustomerPrincipal = Depends(current_customer),
         session: Session = Depends(session_dependency),
         operation_id: str = Header(min_length=1, max_length=128, alias="X-Operation-Id"),
         step_id: str = Header(min_length=1, max_length=128, alias="Idempotency-Key"),
     ):
+        subject = customer.subject
         project = owned_project(session, subject.id, project_id)
         path = f"/projects/{project_id}/chat"
         request_hash = request_fingerprint(
@@ -1525,6 +1575,34 @@ def create_app(
             raise build_version_conflict(
                 session, project, payload.expected_version, proposed_snapshot
             )
+
+        existing_candidate = session.get(PendingChatCandidate, project_id)
+        confirming_candidate = (
+            existing_candidate is not None
+            and existing_candidate.subject_id == subject.id
+            and chat_confirmation_message(payload.message)
+        )
+        waiting_for_confirmation = (
+            existing_candidate is not None
+            and existing_candidate.subject_id == subject.id
+            and not confirming_candidate
+            and not chat_cancel_candidate_message(payload.message)
+            and existing_candidate.project_version == project.version
+        )
+        if existing_candidate is not None and confirming_candidate:
+            if existing_candidate.project_version != project.version:
+                session.delete(existing_candidate)
+                session.commit()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={"code": "pending_candidate_stale", "current_version": project.version},
+                )
+            confirmed_candidate = existing_candidate.candidate
+        else:
+            confirmed_candidate = None
+            if existing_candidate is not None and not waiting_for_confirmation:
+                session.delete(existing_candidate)
+                session.commit()
 
         user_record = session.scalar(
             select(ConversationMessage).where(
@@ -1580,7 +1658,11 @@ def create_app(
         )
         turn = ChatTurn(
             project.version,
-            quote=quote_view(current_quote, True) if current_quote_is_valid else None,
+            quote=(
+                quote_view(current_quote, True)
+                if current_quote_is_valid and current_quote is not None
+                else None
+            ),
         )
         context = {
             "project_version": project.version,
@@ -1592,7 +1674,17 @@ def create_app(
         session.commit()
 
         def execute_chat_tool(name: str, arguments: dict[str, Any], tool_index: int):
-            nonlocal tool_write_count
+            nonlocal tool_write_count, project
+            if not customer_session_is_current(session, customer):
+                return {"error": "access_denied"}, False
+            current_project = session.scalar(
+                select(Project)
+                .where(Project.id == project_id, Project.subject_id == subject.id)
+                .execution_options(populate_existing=True)
+            )
+            if current_project is None:
+                return {"error": "project_not_found"}, False
+            project = current_project
             if name == "read_configuration":
                 return {
                     "project_version": project.version,
@@ -1647,7 +1739,12 @@ def create_app(
                     for path in validation["pending_paths"]
                 }
                 return {
-                    "pending": {"tool": name, "fields": candidate_fields},
+                    "pending": {
+                        "tool": name,
+                        "fields": candidate_fields,
+                        "arguments": deepcopy(arguments),
+                        "inferred_fields": validation["pending_paths"],
+                    },
                     "type": "confirmation",
                     "fields": validation["pending"],
                 }, False
@@ -1782,18 +1879,41 @@ def create_app(
             except ValueError:
                 return {"error": "invalid_component_specification"}, False
             except HTTPException as error:
-                detail = error.detail if isinstance(error.detail, dict) else {}
+                detail: dict[str, Any] = error.detail if isinstance(error.detail, dict) else {}
                 return {
                     "error": detail.get("code", "tool_operation_failed"),
                     "project_version": detail.get("current_version", project.version),
                 }, False
 
         started = time.perf_counter()
-        response_body = run_chat_turn(request.app.state.chat_model_factory, context, execute_chat_tool, turn)
+        if waiting_for_confirmation and existing_candidate is not None:
+            pending = existing_candidate.candidate
+            fields = list(dict.fromkeys(
+                "target_component" if path.rsplit(".", 1)[-1] == "entry_id"
+                else path.rsplit(".", 1)[-1]
+                for path in pending["fields"]
+            ))
+            response_body = turn.question("confirmation", fields, pending)
+            response_body["answer"] += "请回复“确认”或“取消候选操作”。"
+            response_body["response"]["answer"] = response_body["answer"]
+            status_code = status.HTTP_200_OK
+        elif confirmed_candidate is None:
+            model_factory = request.app.state.chat_model_factory
+            response_body = run_chat_turn(model_factory, context, execute_chat_tool, turn)
+            error_code = response_body["error_code"]
+            status_code = 200
+            if error_code:
+                status_code = 503 if error_code in {"model_unavailable", "tool_operation_failed"} else 502
+        else:
+            def confirmed_model_factory() -> ConfirmedCandidateModel:
+                return ConfirmedCandidateModel(confirmed_candidate)
+
+            response_body = run_chat_turn(confirmed_model_factory, context, execute_chat_tool, turn)
+            error_code = response_body["error_code"]
+            status_code = 200
+            if error_code:
+                status_code = 503 if error_code in {"model_unavailable", "tool_operation_failed"} else 502
         error_code = response_body["error_code"]
-        status_code = 200
-        if error_code:
-            status_code = 503 if error_code in {"model_unavailable", "tool_operation_failed"} else 502
         diagnostic_steps = list(turn.steps)
         if not diagnostic_steps or error_code:
             diagnostic_steps.append({
@@ -1803,6 +1923,26 @@ def create_app(
                 "elapsed_ms": int((time.perf_counter() - started) * 1000),
                 "error_code": error_code,
             })
+
+        pending_response = response_body["response"].get("pending")
+        if (
+            response_body["response"]["type"] == "confirmation"
+            and isinstance(pending_response, dict)
+            and isinstance(pending_response.get("arguments"), dict)
+        ):
+            session.merge(PendingChatCandidate(
+                project_id=project_id,
+                subject_id=subject.id,
+                project_version=project.version,
+                candidate=pending_response,
+                created_at=utc_now(),
+            ))
+        elif (
+            confirming_candidate
+            and response_body["response"]["type"] == "committed"
+            and existing_candidate is not None
+        ):
+            session.delete(existing_candidate)
 
         assistant_record = ConversationMessage(
             id=str(uuid4()),

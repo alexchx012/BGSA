@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from bgsa.server.app import create_app
+from bgsa.server.database import SubjectAccess
 from bgsa.server.chat import TOOL_SCHEMAS
 
 
@@ -225,6 +226,114 @@ def test_inferred_blocking_specification_requires_confirmation(tmp_path):
         "specifications.size": "standard"
     }
     assert "standard" in response.json()["answer"]
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
+
+
+def test_explicit_confirmation_commits_the_same_pending_candidate(tmp_path):
+    model = ScriptedModel([AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+            "field_sources": {
+                "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                "specifications.size": "inferred", "specifications.material": "explicit",
+            },
+        },
+        "id": "confirm-pending-card",
+    }])])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'confirm-pending-card.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        candidate = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "增加主牌组"},
+        )
+        ambiguous_confirmation = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "当然可以"},
+        )
+        confirmed = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "确认"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert candidate.status_code == 200
+    assert candidate.json()["response"]["pending"]["fields"]["specifications.size"] == "standard"
+    assert ambiguous_confirmation.status_code == 200
+    assert ambiguous_confirmation.json()["response"]["type"] == "confirmation"
+    assert "取消候选操作" in ambiguous_confirmation.json()["answer"]
+    assert confirmed.status_code == 200
+    assert confirmed.json()["response"]["type"] == "committed"
+    assert model.call_count == 1
+    assert bom["items"][0]["specifications"]["size"] == "standard"
+    assert bom["items"][0]["field_sources"]["specifications.size"] == "explicit"
+    assert bom["project_version"] == 2
+
+
+def test_subject_revocation_between_tool_calls_stops_the_next_operation(tmp_path):
+    class RevokingModel(ScriptedModel):
+        def __init__(self):
+            self.call_count = 0
+
+        def invoke(self, messages):
+            self.call_count += 1
+            if self.call_count == 1:
+                return AIMessage(content="", tool_calls=[{
+                    "name": "read_configuration", "args": {}, "id": "read-before-revocation"
+                }])
+            with app.state.session_factory() as session:
+                session.merge(SubjectAccess(subject_id=subject_id, status="banned"))
+                session.commit()
+            return AIMessage(content="", tool_calls=[{
+                "name": "add_component",
+                "args": {
+                    "category": "card", "name": "不得提交", "quantity_per_set": 54,
+                    "specifications": {"size": "standard", "material": "paper"},
+                    "field_sources": {
+                        "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                        "specifications.size": "explicit", "specifications.material": "explicit",
+                    },
+                },
+                "id": "write-after-revocation",
+            }])
+
+    model = RevokingModel()
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-revoked-mid-turn.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        subject_id = client.get("/me", headers=headers).json()["subject_id"]
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "添加主牌组"},
+        )
+        with app.state.session_factory() as session:
+            session.merge(SubjectAccess(subject_id=subject_id, status="active"))
+            session.commit()
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 502
+    assert response.json()["error_code"] == "access_denied"
+    assert [step["tool"] for step in response.json()["tool_steps"]] == [
+        "read_configuration", "add_component"
+    ]
+    assert response.json()["tool_steps"][-1]["status"] == "failed"
     assert bom["project_version"] == 1
     assert bom["items"] == []
 

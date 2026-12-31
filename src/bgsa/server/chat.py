@@ -3,6 +3,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any, Literal
+from uuid import uuid4
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -249,7 +250,9 @@ ERROR_MESSAGES = {
     "unauthorized_tool": "工具不在允许范围内。",
     "policy_violation": "候选操作不符合安全策略。",
     "access_denied": "访问权限已变更。",
+    "pending_candidate_stale": "待确认操作基于过期配置，请重新描述操作。",
     "component_not_found": "当前项目中没有指定的配件条目。",
+    "project_not_found": "当前项目已不存在或不再属于该访问主体。",
     "invalid_component_specification": "配件字段不符合该类别的规格要求。",
     "project_version_conflict": "项目已变更。",
     "idempotency_conflict": "请求与已有回执不一致。",
@@ -270,6 +273,33 @@ def _normalise_tool_error(error: Any) -> str | None:
     if not isinstance(error, str) or error not in ERROR_MESSAGES:
         return "tool_operation_failed"
     return error
+
+
+class ConfirmedCandidateModel:
+    def __init__(self, candidate: dict[str, Any]):
+        self.candidate = candidate
+        self.called = False
+
+    def bind_tools(self, tools: Any, tool_choice: str, parallel_tool_calls: bool) -> "ConfirmedCandidateModel":
+        return self
+
+    def invoke(self, messages: list[BaseMessage]) -> AIMessage:
+        if self.called:
+            return AIMessage(content=json.dumps({"version": 1, "type": "committed"}))
+        self.called = True
+        arguments = dict(self.candidate["arguments"])
+        sources = dict(arguments["field_sources"])
+        for path in self.candidate["inferred_fields"]:
+            sources[path] = "explicit"
+        arguments["field_sources"] = sources
+        return AIMessage(
+            content="",
+            tool_calls=[{
+                "name": self.candidate["tool"],
+                "args": arguments,
+                "id": str(uuid4()),
+            }],
+        )
 
 
 @dataclass

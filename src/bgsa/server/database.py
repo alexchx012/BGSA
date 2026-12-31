@@ -134,6 +134,16 @@ class ConversationMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class PendingChatCandidate(Base):
+    __tablename__ = "pending_chat_candidates"
+
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), primary_key=True)
+    subject_id: Mapped[str] = mapped_column(ForeignKey("subjects.id"), index=True)
+    project_version: Mapped[int] = mapped_column(Integer)
+    candidate: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class AdminDiagnostic(Base):
     __tablename__ = "admin_diagnostics"
     __table_args__ = (Index("ix_admin_diagnostics_created_at", "created_at"),)
