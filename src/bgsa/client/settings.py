@@ -4,8 +4,9 @@ import sys
 from pathlib import Path
 
 from bgsa import __version__
+from bgsa.api_contract import API_CONTRACT_VERSION
 
-CLIENT_API_VERSION = 1
+CLIENT_API_VERSION = API_CONTRACT_VERSION
 TEST_BUILD_LABEL = "测试版"
 
 

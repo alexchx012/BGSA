@@ -737,6 +737,8 @@ class ProjectWorkspace:
         try:
             result = action((operation_id, step_id))
         except ApiError as error:
+            if error.code == "client_api_incompatible":
+                self.write_block_reason = error.code
             if error.status_code != 0 and error.status_code < 500:
                 self._remove_pending(operation_id, step_id)
             raise

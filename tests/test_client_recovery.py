@@ -15,6 +15,7 @@ import bgsa.client.window as window_module
 from bgsa.client.window import WorkbenchWindow
 from bgsa.client.workbench import ProjectWorkspace
 from bgsa.server.app import create_app
+import bgsa.server.app as server_app_module
 
 
 class MemoryCredentialStore:
@@ -358,6 +359,84 @@ def test_offline_and_incompatible_api_load_stale_cache_and_block_writes(
     assert workspace.current_project["content"]["brief"] == "Server snapshot"
     with pytest.raises(ApiError):
         workspace.save_project("Cached project", {"brief": "must not write"})
+
+
+def test_running_client_keeps_draft_when_server_api_becomes_incompatible(
+    tmp_path, monkeypatch
+):
+    app = create_app(f"sqlite:///{tmp_path / 'runtime-version-change.db'}", trial_mode=True)
+    credentials = MemoryCredentialStore()
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), credentials
+        )
+        workspace.open("Milo")
+        project = workspace.create_project("Clockwork Islands", "Original content")
+        workspace.save_draft(
+            project["project_id"], {"brief": "Keep this local draft"}
+        )
+
+        monkeypatch.setattr(server_app_module, "API_CONTRACT_VERSION", 2)
+        monkeypatch.setattr(
+            server_app_module, "MINIMUM_CLIENT_API_VERSION", 2, raising=False
+        )
+        monkeypatch.setattr(
+            server_app_module, "MAXIMUM_CLIENT_API_VERSION", 2, raising=False
+        )
+
+        with pytest.raises(ApiError, match="client_api_incompatible") as error:
+            workspace.save_project(
+                "Clockwork Islands", {"brief": "Must not reach the server"}
+            )
+
+        assert error.value.status_code == 426
+        assert workspace.draft_for(project["project_id"]) == {
+            "brief": "Keep this local draft"
+        }
+        assert workspace.api.api_compatible is False
+        assert workspace.write_block_reason == "client_api_incompatible"
+        saved_project = workspace.api.get_project(project["project_id"])
+        assert saved_project["content"] == {"brief": "Original content"}
+
+        legacy_request = transport.post(
+            "/projects",
+            headers={"Authorization": f"Bearer {workspace.api.access_token}"},
+            json={"name": "Legacy write", "content": {}},
+        )
+        assert legacy_request.status_code == 426
+        assert legacy_request.json()["detail"]["code"] == "client_api_incompatible"
+
+
+def test_compatible_legacy_api_version_can_write_without_version_header(
+    tmp_path, monkeypatch
+):
+    app = create_app(f"sqlite:///{tmp_path / 'legacy-version-range.db'}", trial_mode=True)
+    monkeypatch.setattr(server_app_module, "API_CONTRACT_VERSION", 2)
+    monkeypatch.setattr(
+        server_app_module, "MINIMUM_CLIENT_API_VERSION", 1, raising=False
+    )
+    monkeypatch.setattr(
+        server_app_module, "MAXIMUM_CLIENT_API_VERSION", 2, raising=False
+    )
+
+    with TestClient(app) as transport:
+        version = transport.get("/version").json()
+        session = transport.post("/auth/session", json={"nickname": "Legacy"})
+        project = transport.post(
+            "/projects",
+            headers={
+                "Authorization": f"Bearer {session.json()['access_token']}",
+                "X-Operation-Id": "legacy-operation",
+                "Idempotency-Key": "legacy-step",
+            },
+            json={"name": "Compatible legacy project", "content": {}},
+        )
+
+    assert version["minimum_client_api_version"] == 1
+    assert version["maximum_client_api_version"] == 2
+    assert session.status_code == 201
+    assert project.status_code == 201
 
 
 @pytest.mark.skipif(os.name != "nt", reason="DPAPI is Windows-only")

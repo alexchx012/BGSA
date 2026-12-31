@@ -24,6 +24,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pwdlib import PasswordHash
 from pwdlib.exceptions import PwdlibError
 from bgsa import __version__
+from bgsa.api_contract import (
+    API_CONTRACT_VERSION,
+    CLIENT_API_VERSION_HEADER,
+    LEGACY_CLIENT_API_VERSION,
+)
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -92,7 +97,8 @@ DIAGNOSTIC_ERROR_CODES = {
     "quote_blocked",
     "tool_operation_failed",
 }
-API_CONTRACT_VERSION = 1
+MINIMUM_CLIENT_API_VERSION = API_CONTRACT_VERSION
+MAXIMUM_CLIENT_API_VERSION = API_CONTRACT_VERSION
 
 
 class SessionStart(BaseModel):
@@ -425,6 +431,40 @@ def create_app(
     app.state.project_limit = max(0, project_limit)
     app.state.chat_model_factory = chat_model_factory or create_deepseek_model
 
+    @app.middleware("http")
+    async def enforce_client_api_compatibility(request: Request, call_next):
+        is_customer_write = request.method in {"POST", "PATCH", "PUT", "DELETE"} and (
+            request.url.path == "/auth/session"
+            or request.url.path == "/projects"
+            or request.url.path.startswith("/projects/")
+        )
+        if is_customer_write:
+            header_value = request.headers.get(CLIENT_API_VERSION_HEADER)
+            try:
+                client_api_version = (
+                    LEGACY_CLIENT_API_VERSION
+                    if header_value is None
+                    else int(header_value)
+                )
+            except ValueError:
+                client_api_version = None
+            if client_api_version is None or not (
+                MINIMUM_CLIENT_API_VERSION
+                <= client_api_version
+                <= MAXIMUM_CLIENT_API_VERSION
+            ):
+                return JSONResponse(
+                    status_code=status.HTTP_426_UPGRADE_REQUIRED,
+                    content={
+                        "detail": {
+                            "code": "client_api_incompatible",
+                            "minimum_client_api_version": MINIMUM_CLIENT_API_VERSION,
+                            "maximum_client_api_version": MAXIMUM_CLIENT_API_VERSION,
+                        }
+                    },
+                )
+        return await call_next(request)
+
     def session_dependency(request: Request):
         yield from get_session(request.app.state.session_factory)
 
@@ -504,8 +544,8 @@ def create_app(
     def read_api_version():
         return {
             "api_version": API_CONTRACT_VERSION,
-            "minimum_client_api_version": API_CONTRACT_VERSION,
-            "maximum_client_api_version": API_CONTRACT_VERSION,
+            "minimum_client_api_version": MINIMUM_CLIENT_API_VERSION,
+            "maximum_client_api_version": MAXIMUM_CLIENT_API_VERSION,
             "server_version": app.version,
         }
 
