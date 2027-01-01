@@ -184,10 +184,11 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert window.service_url_label.text() == SERVICE_URL
     assert window.top_bar.objectName() == "TopToolbar"
     assert window.findChildren(QToolBar) == []
-    assert window.top_bar.height() >= 54
+    assert window.top_bar.height() >= 58
     assert isinstance(window.project_info_button, TogglePushButton)
-    assert isinstance(window.account_menu_button, DropDownPushButton)
-    assert isinstance(window.account_menu, RoundMenu)
+    assert isinstance(window.subject_menu_button, DropDownPushButton)
+    assert isinstance(window.subject_menu, RoundMenu)
+    assert window.subject_menu_button.menu() is window.subject_menu
     assert window.pending_operation_button.isHidden() is True
     assert not hasattr(window, "rounds_tag")
     assert window.toolbar_undo_button.text() == "撤销"
@@ -217,8 +218,8 @@ def test_chat_panel_header_uses_concise_title_without_rounds_tag():
     app.processEvents()
 
 
-def test_top_bar_spacing_and_conditional_pending_button_visibility():
-    """Verify modern top bar height/spacing and that pending button shows only when pending ops exist."""
+def test_top_bar_spacing_and_conditional_pending_button_visibility(monkeypatch):
+    """Verify modern top bar spacing, conditional pending visibility, click recovery, and nickname fallback."""
     app, window, workspace, _api = _build_window()
     window.show()
     app.processEvents()
@@ -230,8 +231,13 @@ def test_top_bar_spacing_and_conditional_pending_button_visibility():
     assert margins.left() >= 16
     assert margins.right() >= 16
     assert layout.spacing() >= 10
-    assert window.top_bar.minimumHeight() >= 56
+    assert window.top_bar.minimumHeight() >= 58
     assert window.pending_operation_button.isHidden() is True
+    assert window.subject_menu_button.text() == "Milo"
+
+    workspace.subject = {"subject_id": "sub-1", "nickname": None}
+    window._update_connection_chrome()
+    assert window.subject_menu_button.text() == "访问主体"
 
     workspace.local_state["pending_operations"] = [
         {"operation_id": "op-1", "step_id": "step-1", "kind": "save_project"}
@@ -239,6 +245,15 @@ def test_top_bar_spacing_and_conditional_pending_button_visibility():
     window._update_connection_chrome()
     assert window.pending_operation_button.isHidden() is False
     assert window.pending_operation_button.text() == "待确认 (1)"
+
+    recovered_calls: list[str] = []
+    monkeypatch.setattr(
+        workspace,
+        "reconcile_pending_operations",
+        lambda: recovered_calls.append("reconciled") or [],
+    )
+    window.pending_operation_button.click()
+    assert recovered_calls == ["reconciled"]
 
     workspace.local_state["pending_operations"] = []
     window._update_connection_chrome()
@@ -495,8 +510,8 @@ def test_component_category_draft_persists_and_restores_non_zero_category():
     app.processEvents()
 
 
-def test_account_menu_actions_preserve_access_key_and_switch_subject_behaviors(monkeypatch):
-    """Verify account menu exposes access key and switch subject actions with distinct behaviors."""
+def test_subject_menu_actions_preserve_access_key_and_switch_subject_behaviors(monkeypatch):
+    """Verify subject menu exposes access key and switch subject actions with distinct behaviors."""
     app, window, _workspace, _api = _build_window()
     events: list[str] = []
 
@@ -531,7 +546,8 @@ def test_account_menu_actions_preserve_access_key_and_switch_subject_behaviors(m
     monkeypatch.setattr(window_module, "QMessageBox", FakeMessageBox)
     monkeypatch.setattr(window_module.QInputDialog, "getText", fake_get_text)
 
-    action_texts = [action.text() for action in window.account_menu.actions()]
+    assert window.subject_menu_button.menu() is window.subject_menu
+    action_texts = [action.text() for action in window.subject_menu.actions()]
     assert "输入访问密钥" in action_texts
     assert "切换访问主体" in action_texts
     window.access_key_action.trigger()

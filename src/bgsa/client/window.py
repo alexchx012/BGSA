@@ -89,10 +89,11 @@ class WorkbenchWindow(QMainWindow):
         self._refresh_projects()
 
     def _build_toolbar(self) -> QFrame:
-        """Build the modern top header bar with Fluent project controls and compact account menu."""
+        """Build the modern top header bar with Fluent project controls and compact subject menu."""
         self.top_bar = QFrame(self)
         self.top_bar.setObjectName("TopToolbar")
         self.top_bar.setMinimumHeight(58)
+        control_height = 34
 
         layout = QHBoxLayout(self.top_bar)
         layout.setContentsMargins(18, 12, 18, 12)
@@ -113,23 +114,19 @@ class WorkbenchWindow(QMainWindow):
 
         self.project_selector = ComboBox(self.top_bar)
         self.project_selector.setMinimumWidth(260)
-        self.project_selector.setFixedHeight(34)
         self.project_selector.currentIndexChanged.connect(self._select_project)
         layout.addWidget(self.project_selector)
 
         self.create_button = PushButton(FluentIcon.ADD, "新建", self.top_bar)
-        self.create_button.setFixedHeight(34)
         self.create_button.clicked.connect(self._create_project)
         layout.addWidget(self.create_button)
 
         self.project_info_button = TogglePushButton(FluentIcon.INFO, "项目信息", self.top_bar)
-        self.project_info_button.setFixedHeight(34)
         self.project_info_button.setChecked(False)
         self.project_info_button.toggled.connect(self._toggle_project_drawer)
         layout.addWidget(self.project_info_button)
 
         self.toolbar_undo_button = PushButton(FluentIcon.RETURN, "撤销", self.top_bar)
-        self.toolbar_undo_button.setFixedHeight(34)
         self.toolbar_undo_button.setEnabled(False)
         self.toolbar_undo_button.clicked.connect(self._undo_latest_change)
         layout.addWidget(self.toolbar_undo_button)
@@ -137,24 +134,32 @@ class WorkbenchWindow(QMainWindow):
         layout.addStretch(1)
 
         self.pending_operation_button = PushButton(FluentIcon.SYNC, "待确认", self.top_bar)
-        self.pending_operation_button.setObjectName("PendingActionButton")
-        self.pending_operation_button.setFixedHeight(34)
         self.pending_operation_button.setVisible(False)
         self.pending_operation_button.clicked.connect(self._recover_pending_operation)
         layout.addWidget(self.pending_operation_button)
 
-        self.account_menu = RoundMenu(parent=self)
+        self.subject_menu = RoundMenu(parent=self)
         self.access_key_action = Action(FluentIcon.VPN, "输入访问密钥", self)
         self.access_key_action.triggered.connect(lambda: self._authorize_with_key())
         self.switch_subject_action = Action(FluentIcon.PEOPLE, "切换访问主体", self)
         self.switch_subject_action.triggered.connect(self._switch_subject)
-        self.account_menu.addAction(self.access_key_action)
-        self.account_menu.addAction(self.switch_subject_action)
+        self.subject_menu.addAction(self.access_key_action)
+        self.subject_menu.addAction(self.switch_subject_action)
 
-        self.account_menu_button = DropDownPushButton(FluentIcon.PEOPLE, "账号", self.top_bar)
-        self.account_menu_button.setFixedHeight(34)
-        self.account_menu_button.setMenu(self.account_menu)
-        layout.addWidget(self.account_menu_button)
+        self.subject_menu_button = DropDownPushButton(FluentIcon.PEOPLE, "访问主体", self.top_bar)
+        self.subject_menu_button.setMaximumWidth(180)
+        self.subject_menu_button.setMenu(self.subject_menu)
+        layout.addWidget(self.subject_menu_button)
+
+        for control in (
+            self.project_selector,
+            self.create_button,
+            self.project_info_button,
+            self.toolbar_undo_button,
+            self.pending_operation_button,
+            self.subject_menu_button,
+        ):
+            control.setFixedHeight(control_height)
         return self.top_bar
 
     def _build_workspace(self) -> None:
@@ -170,7 +175,7 @@ class WorkbenchWindow(QMainWindow):
         root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
-        self.alert_bar = QFrame(host)
+        self.alert_bar = QFrame(body)
         self.alert_bar.setObjectName("AlertBar")
         self.alert_bar.setProperty("severity", "warning")
         alert_layout = QHBoxLayout(self.alert_bar)
@@ -183,7 +188,7 @@ class WorkbenchWindow(QMainWindow):
         self.alert_bar.setVisible(False)
         root.addWidget(self.alert_bar)
 
-        self.main_splitter = QSplitter(Qt.Orientation.Horizontal, host)
+        self.main_splitter = QSplitter(Qt.Orientation.Horizontal, body)
         self.main_splitter.setChildrenCollapsible(False)
         self.main_splitter.addWidget(self._build_chat_panel())
         self.main_splitter.addWidget(self._build_right_ledger())
@@ -902,18 +907,19 @@ class WorkbenchWindow(QMainWindow):
         self._show_quotes()
 
     def _update_connection_chrome(self) -> None:
-        """Refresh the contextual alert bar, connection badge, and pending-operation counter."""
+        """Refresh alert bar, connection badge, pending-operation button, and subject menu label."""
         pending_count = len(self.workspace.pending_operations)
         self.pending_operation_button.setText(
             f"待确认 ({pending_count})" if pending_count else "待确认"
         )
         self.pending_operation_button.setVisible(pending_count > 0)
-        subject_nickname = (
-            self.workspace.subject.get("nickname", "").strip()
+        raw_nickname = (
+            self.workspace.subject.get("nickname")
             if isinstance(self.workspace.subject, dict)
-            else ""
+            else None
         )
-        self.account_menu_button.setText(subject_nickname or "账号")
+        subject_nickname = raw_nickname.strip() if isinstance(raw_nickname, str) else ""
+        self.subject_menu_button.setText(subject_nickname or "访问主体")
 
         if self.workspace.write_block_reason == "client_api_incompatible":
             self.connection_status_label.setText(
