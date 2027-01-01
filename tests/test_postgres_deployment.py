@@ -4,7 +4,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, select, text
+from sqlalchemy import create_engine, inspect, select
 
 from bgsa.server.app import create_app
 from bgsa.server.database import Base, Subject, TrialPolicy
@@ -17,17 +17,13 @@ from bgsa.server.database import Base, Subject, TrialPolicy
 def test_postgres_authorized_project_and_quote_rule_history_flow():
     database_url = os.environ["BGSA_TEST_POSTGRES_URL"]
     database_name = urlsplit(database_url).path.removeprefix("/").lower()
-    if "test" not in database_name:
-        pytest.fail("BGSA_TEST_POSTGRES_URL must point to a disposable database with 'test' in its name")
+    if database_name != "test" and not database_name.endswith("_test"):
+        pytest.fail("BGSA_TEST_POSTGRES_URL must point to a disposable database ending in '_test'")
     engine = create_engine(database_url)
-    with engine.connect() as connection:
-        for table_name in inspect(engine).get_table_names():
-            quoted_name = '"' + table_name.replace('"', '""') + '"'
-            if connection.execute(
-                text(f"SELECT EXISTS (SELECT 1 FROM {quoted_name})")
-            ).scalar_one():
-                pytest.fail("BGSA_TEST_POSTGRES_URL must point to an empty disposable database")
+    existing_tables = inspect(engine).get_table_names()
     engine.dispose()
+    if existing_tables:
+        pytest.fail("BGSA_TEST_POSTGRES_URL must point to a database without existing tables")
     app = create_app(
         database_url,
         trial_mode=False,
@@ -63,6 +59,20 @@ def test_postgres_authorized_project_and_quote_rule_history_flow():
             )
             assert initial_session.status_code == 201
             subject_id = initial_session.json()["subject_id"]
+            unkeyed_headers = {
+                "Authorization": f"Bearer {initial_session.json()['access_token']}"
+            }
+            denied_project = client.post(
+                "/projects",
+                headers={
+                    **unkeyed_headers,
+                    "X-Operation-Id": str(uuid4()),
+                    "Idempotency-Key": str(uuid4()),
+                },
+                json={"name": "Trial must stay closed"},
+            )
+            assert denied_project.status_code == 403
+            assert denied_project.json()["detail"]["code"] == "project_creation_requires_access_key"
             quota = client.patch(
                 f"/admin/subjects/{subject_id}",
                 headers=admin_headers,
@@ -93,6 +103,24 @@ def test_postgres_authorized_project_and_quote_rule_history_flow():
             )
             assert project.status_code == 201
             project_id = project.json()["project_id"]
+            project_operation_id = project.request.headers["X-Operation-Id"]
+            receipt = client.get(
+                f"/operations/{project_operation_id}", headers=customer_headers
+            )
+            assert receipt.status_code == 200
+            assert receipt.json()["status"] == "completed"
+            assert receipt.json()["steps"][0]["project_id"] == project_id
+            quota_exceeded = client.post(
+                "/projects",
+                headers={
+                    **customer_headers,
+                    "X-Operation-Id": str(uuid4()),
+                    "Idempotency-Key": str(uuid4()),
+                },
+                json={"name": "Project quota must be enforced"},
+            )
+            assert quota_exceeded.status_code == 409
+            assert quota_exceeded.json()["detail"]["code"] == "project_limit_reached"
             component = client.post(
                 f"/projects/{project_id}/components",
                 headers={
