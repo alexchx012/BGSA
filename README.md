@@ -1,87 +1,72 @@
-# BGSA
+# BGSA — AI 智能桌游配置助手
 
-首个生产基础版本提供访问主体试用、服务端配置项目保存，以及 PySide6 原生工作台的项目切换与恢复流程。
+BGSA（Board Game Spec Assistant）是一款面向桌游制造询价场景的 AI 智能配置与预估报价系统。客户可通过自然语言多轮对话与结构化表单双向联动，逐步补全桌游配件清单（BOM）、比较三档配置方案并获取由服务端确定性引擎计算的预估报价；管理员可通过独立 Web 控制台管理访问授权、脱敏运行诊断与不可变报价规则版本。
 
-## 本地启动
+## 产品范围与核心能力
 
-需要 CPython 3.13 和 `uv`。工作台固定使用 PySide6 6.12.1 与 PySide6-Fluent-Widgets 1.11.3，这组版本对应仓库现有的 Windows x64 PySide6 环境。不要在同一环境安装 PyQt、PySide2 或 PyQt6 的 Fluent Widgets 发行包，它们共用 `qfluentwidgets` 导入名。
+| 能力域 | 实现范围 |
+| --- | --- |
+| **自然语言配置与多轮补全** | 服务端基于 LangChain 真实接入 DeepSeek 官方接口；支持意图抽取、缺失阻塞规格追问、数量口径澄清、推断值确认与字段级精准更新，不静默覆盖或误改其他条目。 |
+| **结构化配件清单（BOM）** | 支持卡牌、骰子、木质配件、游戏板、包装盒、规则书六类标准配件及目录外“其他配件”；支持同类多条目独立管理、固定单位归一化（如“一打”→ 12 个）、未计价自定义属性与客户提供单价。 |
+| **确定性报价与三档方案** | 报价金额完全由服务端确定性模块按基础单价、规格系数、边际数量阶梯与开机费精确计算（人民币分舍入），禁止模型编造价格；支持硬性约束锁定、经济型/标准型/精品型方案对比与预算冲突提示。 |
+| **版本追溯与故障恢复** | 全写接口实施 `expected_version` 乐观锁与双标识幂等回执；支持字段级变更记录与反向撤销；Windows 客户端通过当前用户范围 DPAPI 加密保存会话、草稿与待确认操作，断网超时不自动重放。 |
+| **安全隔离与管理后台** | DeepSeek API 密钥仅存于服务端运行环境，客户端包不包含任何模型密钥；管理控制台提供首登强制改密、访问主体额度与一次性明文访问密钥管理、脱敏 7 天 AI 诊断及报价规则草稿/预览/发布/回退。 |
+
+## 技术栈概览
+
+- **服务端**：Python 3.13、FastAPI、SQLAlchemy 2.0、Pydantic v2、LangChain（`langchain-openai` + DeepSeek 官方接口）、PostgreSQL 16（云端）/ SQLite（本地开发与测试）
+- **桌面工作台**：PySide6 6.12.1 + PySide6-Fluent-Widgets 1.11.3
+- **管理控制台**：React + TypeScript + Vite（构建后由 FastAPI 静态托管）
+- **云端部署**：单机 Docker Compose（PostgreSQL 16 + FastAPI + Caddy 2.10 自动 HTTPS）
+
+## 快速操作指南
+
+### 1. 体验桌面客户端（Windows x64）
+
+1. 前往本仓库 **GitHub Releases** 页面下载最新 Windows 客户端压缩包（`BGSA-Workbench-v<版本>-windows-x64.zip`）并解压至本地目录。
+2. 双击运行 `BGSA.exe` 启动工作台（安装包已固定指向云端 HTTPS 服务，状态栏显示连接状态与版本号）。
+3. **建立访问会话**：
+   - 若服务端开启一次性试用模式，首次启动输入任意展示昵称即可进入并创建 1 个试用配置项目。
+   - 若服务端关闭试用模式，进入主界面后点击顶部工具栏「访问密钥」，输入在管理后台签发的客户访问密钥兑换会话（密钥不保存）。
+4. **核心体验路径**：
+   - 点击「新建」创建配置项目，在左侧「AI 配置对话」勾选数据处理知情同意后，输入桌游生产套数与配件需求，观察右侧「BOM 与规格」联动更新及缺项追问；
+   - 在右侧表单手动编辑配件、切换「三档方案」锁定硬性约束并生成经济型/标准型/精品型对比；
+   - 在「报价明细与历史」点击「预览报价」与「保存本次报价」，并在「配置变更记录」中核对字段前后值及撤销能力。
+
+### 2. 体验 Web 管理控制台
+
+1. 浏览器访问管理后台地址，使用提供的管理员账号与密码登录（首次登录需按提示修改至少 12 位的新密码）。
+2. 在「访问授权」区可切换全局一次性试用开关、调整访问主体项目额度、签发/轮换/暂停/撤销客户访问密钥或封禁主体（密钥明文仅展示一次）。
+3. 在「配置项目」与「AI 诊断」区核对脱敏概要与 7 天白名单运行元数据（不包含对话原文、项目自由文本或模型原始输出）。
+4. 在「报价规则」区编辑规则 JSON 草稿、预览示例差额并发布不可变新版本（或将历史版本重新发布为新版本实现回退）。
+
+### 3. 本地源码启动与自动化验证（可选）
+
+本地需安装 CPython 3.13、`uv` 与 Node.js 22+（完整部署与打包步骤见 [部署与使用指南](docs/deployment-and-packaging.md)）：
 
 ```powershell
+# 启动本地服务端（先复制 .env.example 为 .env 并填写 DEEPSEEK_API_KEY 与管理员初始密码）
 Copy-Item .env.example .env
-# 编辑 .env，填写 DEEPSEEK_API_KEY 和首次启动用的 BGSA_ADMIN_INITIAL_PASSWORD
 uv sync --extra test
 uv run uvicorn bgsa.server.app:app --host 127.0.0.1 --port 8000
-```
 
-`.env` 会在服务启动时自动加载，已在 PowerShell 等进程环境中设置的变量优先。该本地文件已被 Git 忽略，不要把 API key 或密码复制到 `.env.example`。管理员账号只在数据库首次创建时读取初始密码，已有账号不会因修改该变量而重置。
-
-另开终端启动 Windows 工作台。开发环境默认连接本地 API。
-
-```powershell
+# 另开终端启动桌面客户端（默认连接 http://127.0.0.1:8000）
 uv run bgsa-workbench
-```
 
-首次启动时输入一个展示昵称。服务端签发访问主体凭证，工作台使用当前 Windows 用户范围的 DPAPI 加密保存。创建和保存的配置项目内容保存在服务端。
-
-## 服务端设置
-
-开发环境默认使用工作目录下的 SQLite 文件 `bgsa.db`。设置 `BGSA_DATABASE_URL` 可切换到 PostgreSQL，例如 `postgresql+psycopg://user:password@localhost/bgsa`。服务启动时创建当前基础版本需要的表。
-
-`BGSA_TRIAL_MODE` 默认开启。关闭后，新访问主体没有客户访问密钥和项目额度时不能创建配置项目。已有主体仍可读取已保存项目。`create_app` 的项目额度参数用于受控测试和服务端授权接入。
-
-### 管理控制台
-
-首次启动服务前，通过环境变量设置管理员账号和初始密码。初始密码只在服务端首次创建管理员时使用，管理员首次登录后必须更换。
-
-```powershell
-$env:BGSA_ADMIN_USERNAME = "admin"
-$env:BGSA_ADMIN_INITIAL_PASSWORD = "替换为安全的初始密码"
-uv run uvicorn bgsa.server.app:app --host 127.0.0.1 --port 8000
-```
-
-另开终端启动 React 管理控制台。Vite 会将 API 请求转发给本地 FastAPI 服务。
-
-```powershell
-Set-Location admin-web
-npm ci
-npm run dev
-```
-
-访问 `http://localhost:5173`。执行 `npm run build` 后，FastAPI 会在存在 `admin-web/dist` 时提供构建好的管理页面。客户访问密钥只在签发或重新发放的响应中显示。客户工作台可用一次性密码输入将密钥兑换为访问会话，只有会话凭证会保存到 Windows DPAPI 中。
-
-工作台不提供服务地址编辑或多服务切换。开发环境默认连接本地 API。打包构建时通过 `BGSA_SERVICE_URL` 环境变量注入部署用的固定 HTTPS 地址，无需修改客户端源码。云端部署和 Windows 客户端构建见 [部署与打包](docs/deployment-and-packaging.md)。
-
-### 标准配件报价
-
-标准配件报价由服务端确定性模块计算，不调用模型生成价格。服务使用不可变报价规则版本，初始版本为 `simulated-v1`，每条报价都保存规则版本、输入配置快照和报价明细。管理员可保存规则草稿、预览示例新旧金额差异，再明确发布新版本；需要回退时，旧规则内容会作为新的规则版本发布。当前报价和历史报价分别显示其规则版本。基础单价、规格系数、数量阶梯和开机费见 [模拟报价规则 v1](docs/quote-rule-v1.md)。
-
-### AI 配置对话
-
-AI 对话通过服务端的 LangChain 与 DeepSeek OpenAI 兼容接口运行。仅服务端读取 `DEEPSEEK_API_KEY`，可用 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL` 覆盖默认接口地址与模型。默认关闭模型思考输出，UI 只展示面向客户的回复。
-
-每个客户消息带项目 `expected_version`、`X-Operation-Id` 和 `Idempotency-Key`。配件写入由服务端逐项校验并单独提交，最多执行五项串行工具操作。遇到目标或规格歧义时，模型应先询问。模型故障不会回滚已经提交的配件，客户可从项目的服务端对话历史恢复已保存消息。
-
-## 验证
-
-```powershell
+# 运行全量确定性回归与管理台验证（不调用外部模型）
 uv run --extra test python -m pytest -q
-Set-Location admin-web
-npm test
-npm run build
+Set-Location admin-web; npm ci; npm test; npm run build
 ```
 
-### 运行确定性回归与真实模型评估
+## 交付文档导航
 
-确定性回归矩阵位于 `docs/testing/regression-matrix.json`。它逐项映射到 #26 的 26 个场景，`pytest` 会验证矩阵中的场景编号和测试引用。完整 Python 测试不会调用外部模型。
-
-真实 DeepSeek 评估独立运行。先在本机被 Git 忽略的 `.env` 中配置 `DEEPSEEK_API_KEY`，以及可选的 `DEEPSEEK_BASE_URL` 和 `DEEPSEEK_MODEL`。服务端脚本只接受官方 `https://api.deepseek.com` 地址，并按场景顺序运行十项；每项仍受服务端五次串行工具上限约束。
-
-```powershell
-$evaluationFile = "evaluation/results/deepseek-$(Get-Date -Format 'yyyy-MM-dd-HHmmssfff').json"
-uv run --env-file .env python scripts/run_deepseek_evaluation.py --run-live `
-  --output $evaluationFile
-```
-
-结果以 UTF-8 JSON 保存，按场景检查结构化状态、权限违规和金额违规，并在每个场景后写入检查点。每次新评估使用新的输出路径；复用已有路径会恢复该检查点，已完成的报告不会自动重新运行。中断后在同一 PowerShell 会话重复命令即可继续；若重新打开终端，先把 `$evaluationFile` 设为原报告路径。若需重试失败场景并保留旧尝试记录，添加 `--retry-failed`。`.env`、密钥和报告中的评估提示不得包含真实客户内容。
-
-回归覆盖管理员强制改密、密钥发放/暂停/撤销/轮换、主体封禁与数据保留、客户密钥会话、试用政策和项目额度、规则草稿验证与报价差异预览、发布和回退后的历史版本、标准报价阻塞/阶梯/历史版本、AI 对话历史恢复、工具写入版本与幂等、五次串行操作上限、故障时已提交变更保留，以及原生工作台报价与对话查看。管理台单测覆盖首登改密、密钥明文关闭后的清除行为和规则发布流程。
+| 交付主题 | 文档入口 | 内容摘要 |
+| --- | --- | --- |
+| **系统架构与数据库设计** | [docs/architecture-and-database.md](docs/architecture-and-database.md) | 整体分层架构、源码模块映射、领域聚合边界、17 张数据表 ER 与字典、乐观锁与级联清理设计。 |
+| **AI 应用架构与接口说明** | [docs/ai-and-api.md](docs/ai-and-api.md) | LangChain + DeepSeek 编排链路、结构化响应协议、工具白名单与重试边界、错误码与可验证 HTTP 接口清单。 |
+| **部署与客户使用指南** | [docs/deployment-and-packaging.md](docs/deployment-and-packaging.md) | 本地源码运行、单机 Docker Compose 云端部署、Windows 客户端打包、操作手册及连接/凭证/草稿/隐私边界。 |
+| **评估结果、演示路径与开发记录** | [docs/evaluation-and-development.md](docs/evaluation-and-development.md) | 26 项确定性回归矩阵与测试结果、真实 DeepSeek 评估与调优记录、可执行演示脚本、已知限制及 AI 辅助开发历程。 |
+| **确定性报价规则说明** | [docs/quote-rule-v1.md](docs/quote-rule-v1.md) | 初始版本 `simulated-v1` 的六类配件基础单价、开机费、规格系数、边际数量阶梯与舍入规范。 |
+| **领域术语表** | [GLOSSARY.md](GLOSSARY.md) | 项目统一领域词汇（访问主体、配置项目、报价阻塞字段、候选操作、领域命令等）。 |
+| **架构决策记录（ADR）** | [ADR 0001](docs/adr/0001-short-lived-production-deployment.md) · [ADR 0002](docs/adr/0002-structured-llm-responses-and-server-validated-commands.md) · [ADR 0003](docs/adr/0003-deterministic-versioned-quoting-and-options.md) · [ADR 0004](docs/adr/0004-client-security-versioning-and-privacy-boundary.md) | 短期测试部署、结构化 LLM 响应、确定性版本化报价及客户端安全/隐私边界的正式架构决策。 |
+| **原始规格与回归矩阵** | [docs/specs/wayfinder-complete-spec.md](docs/specs/wayfinder-complete-spec.md) · [docs/testing/regression-matrix.json](docs/testing/regression-matrix.json) | 完整功能与安全收敛规格、26 项回归场景测试映射，以及原始评估报告（[evaluation/report.md](evaluation/report.md)）。 |

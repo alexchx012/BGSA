@@ -7,13 +7,16 @@ from bgsa.client.api import ApiError, BgsaApiClient
 from bgsa.client.credentials import DpapiCredentialStore
 from bgsa.client.local_state import DpapiLocalStateStore
 from bgsa.client.settings import SERVICE_URL
+from bgsa.client.theme import apply_workbench_theme
 from bgsa.client.window import WorkbenchWindow
 from bgsa.client.workbench import ProjectWorkspace, SubjectCredentialRequired
 
 
 def main() -> None:
-    application = QApplication(sys.argv)
+    """Launch the BGSA desktop client or run the packaged smoke test."""
+    application = QApplication.instance() or QApplication(sys.argv)
     setTheme(Theme.LIGHT)
+    apply_workbench_theme(application)
     if "--smoke-test" in sys.argv[1:]:
         button = PrimaryPushButton("BGSA smoke test")
         button.close()

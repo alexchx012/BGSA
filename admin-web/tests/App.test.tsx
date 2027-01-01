@@ -1,7 +1,53 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "../src/App";
+
+/** Extracts the declaration block body for an exact CSS selector. */
+function cssBlock(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+  if (!match) throw new Error(`Missing CSS selector: ${selector}`);
+  return match[1];
+}
+
+/** Resolves a CSS color value or custom property reference to a hex color string. */
+function resolveColor(css: string, value: string): string {
+  const varMatch = value.trim().match(/^var\((--[a-z0-9-]+)\)$/i);
+  if (!varMatch) return value.trim();
+  const root = cssBlock(css, ":root");
+  const tokenMatch = root.match(new RegExp(`${varMatch[1]}\\s*:\s*([^;]+);`));
+  if (!tokenMatch) throw new Error(`Missing CSS token: ${varMatch[1]}`);
+  return tokenMatch[1].trim();
+}
+
+/** Computes WCAG 2.1 relative luminance for a 6-digit hex color. */
+function relativeLuminance(hex: string): number {
+  const normalized = hex.replace("#", "");
+  const channels = [0, 2, 4].map((offset) => {
+    const srgb = Number.parseInt(normalized.slice(offset, offset + 2), 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** Computes WCAG 2.1 contrast ratio between two 6-digit hex colors. */
+function contrastRatio(foregroundHex: string, backgroundHex: string): number {
+  const l1 = relativeLuminance(foregroundHex);
+  const l2 = relativeLuminance(backgroundHex);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Reads a single property value from a CSS declaration block. */
+function cssProperty(block: string, property: string): string {
+  const match = block.match(new RegExp(`${property}\\s*:\s*([^;]+);`));
+  if (!match) throw new Error(`Missing CSS property: ${property}`);
+  return match[1].trim();
+}
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -297,5 +343,184 @@ describe("administrator access management", () => {
     expect(fetchMock.mock.calls.some(([path, init]) => (
       path === "/admin/projects/project-1" && init?.method === "DELETE"
     ))).toBe(true);
+  });
+
+  it("omits decorative filler copy across login, password change, and dashboard", async () => {
+    const fetchMock = fetchByRoute({
+      "POST /admin/auth/session": () =>
+        jsonResponse({ access_token: "admin-session", must_change_password: true }),
+      "POST /admin/auth/password": () => new Response(null, { status: 204 }),
+      "GET /admin/settings/trial": () => jsonResponse({ enabled: false }),
+      "GET /admin/subjects": () => jsonResponse([]),
+      "GET /admin/projects": () => jsonResponse([]),
+      "GET /admin/diagnostics?limit=100": () => jsonResponse([]),
+      "GET /admin/quote-rules": () =>
+        jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "管理员登录" })).toBeInTheDocument();
+    expect(screen.queryByText("欢迎回来")).not.toBeInTheDocument();
+    expect(screen.queryByText("使用管理员账号继续")).not.toBeInTheDocument();
+    expect(screen.queryByText("管理员密码仅以安全哈希保存在服务端。")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("管理员账号"), { target: { value: "ops-admin" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "initial-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+
+    expect(await screen.findByRole("heading", { name: "首次登录需要修改密码" })).toBeInTheDocument();
+    expect(screen.queryByText("账号安全")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("新密码")).toHaveAttribute("placeholder", "至少 12 位");
+
+    fireEvent.change(screen.getByLabelText("当前密码"), { target: { value: "initial-password" } });
+    fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "long-secure-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存新密码" }));
+
+    expect(await screen.findByRole("heading", { name: "访问授权" })).toBeInTheDocument();
+    expect(screen.getByText("ops-admin")).toBeInTheDocument();
+    for (const banned of [
+      "管理空间",
+      "安全会话已连接",
+      "AD",
+      "已登记主体",
+      "服务端项目概要",
+      "注册政策",
+      "客户访问管理",
+      "只读概要",
+      "模拟计价",
+      "BGSA 管理控制台 · 客户内容仅按授权边界处理",
+      "修改草稿不会改变客户报价",
+      "客户项目名称与配置内容不会显示在此列表中",
+    ]) {
+      expect(screen.queryByText(new RegExp(banned))).not.toBeInTheDocument();
+    }
+  });
+
+  it("enforces no-wrap action buttons, WCAG AA secondary text contrast, and key modal width", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
+
+    for (const selector of [".primary-button", ".secondary-button", ".small-button"]) {
+      const block = cssBlock(css, selector);
+      expect(cssProperty(block, "white-space")).toBe("nowrap");
+      expect(cssProperty(block, "flex-shrink")).toBe("0");
+    }
+    expect(cssProperty(cssBlock(css, ".quota-control input"), "flex-shrink")).toBe("0");
+
+    const panelBg = resolveColor(css, cssProperty(cssBlock(css, ".panel-heading"), "background"));
+    const surfaceBg = resolveColor(css, "var(--surface)");
+    const hoverBg = resolveColor(css, "var(--surface-hover)");
+    const privacyColor = resolveColor(css, cssProperty(cssBlock(css, ".privacy-note"), "color"));
+    const subtleCountColor = resolveColor(css, cssProperty(cssBlock(css, ".subtle-count"), "color"));
+    const cellSubColor = resolveColor(css, cssProperty(cssBlock(css, ".cell-sub"), "color"));
+
+    expect(contrastRatio(privacyColor, panelBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(subtleCountColor, panelBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(cellSubColor, surfaceBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(cellSubColor, hoverBg)).toBeGreaterThanOrEqual(4.5);
+
+    const keyModalWidth = cssProperty(cssBlock(css, ".key-modal"), "width");
+    const widthMatch = keyModalWidth.match(/min\(100%,\s*(\d+)px\)/);
+    expect(widthMatch).not.toBeNull();
+    expect(Number(widthMatch?.[1])).toBeGreaterThanOrEqual(520);
+
+    const keyValueBlock = cssBlock(css, ".key-value");
+    expect(cssProperty(keyValueBlock, "overflow-wrap")).toBe("anywhere");
+    expect(Number.parseFloat(cssProperty(keyValueBlock, "font-size"))).toBeLessThanOrEqual(12.5);
+    expect(css).not.toContain(".tabular");
+  });
+
+  it("syncs topbar heading with active section, uses glossary error header, and throttles scroll spy", async () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    let nextFrameId = 1;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return nextFrameId++;
+    });
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    const fetchMock = fetchByRoute({
+      "POST /admin/auth/session": () =>
+        jsonResponse({ access_token: "admin-session", must_change_password: false }),
+      "GET /admin/settings/trial": () => jsonResponse({ enabled: false }),
+      "GET /admin/subjects": () =>
+        jsonResponse([{
+          subject_id: "subject-1",
+          project_limit: 3,
+          projects_created: 1,
+          status: "active",
+          created_at: "2026-12-31T00:00:00+00:00",
+          access_key: { key_id: "key-1", status: "paused" },
+        }]),
+      "GET /admin/projects": () =>
+        jsonResponse([{
+          project_id: "project-1",
+          subject_id: "subject-1",
+          created_at: "2026-12-31T00:00:00+00:00",
+          updated_at: "2026-12-31T00:00:00+00:00",
+          quote_status: "outdated",
+          quote_rule_version: "simulated-v1",
+          quote_total_fen: 12000,
+        }]),
+      "GET /admin/diagnostics?limit=100": () => jsonResponse([]),
+      "GET /admin/quote-rules": () =>
+        jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }),
+      "DELETE /admin/subjects/subject-1": () => new Response(null, { status: 204 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = render(<App />);
+    fireEvent.change(screen.getByLabelText("管理员账号"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "secure-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "访问授权" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "标准错误码" })).toBeInTheDocument();
+    expect(screen.getByText("已暂停")).toBeInTheDocument();
+    expect(screen.getByText("待重算报价")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "配置项目" }));
+    expect(screen.getByRole("heading", { level: 1, name: "配置项目" })).toBeInTheDocument();
+
+    const sectionTops: Record<string, number> = {
+      authorization: -600,
+      projects: -200,
+      diagnostics: 80,
+      "quote-rules": 500,
+    };
+    for (const [id, top] of Object.entries(sectionTops)) {
+      const el = document.getElementById(id);
+      expect(el).not.toBeNull();
+      vi.spyOn(el as HTMLElement, "getBoundingClientRect").mockReturnValue({
+        top,
+        bottom: top + 320,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 320,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      });
+    }
+
+    fireEvent.scroll(window);
+    fireEvent.scroll(window);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    rafCallbacks.shift()?.(16);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "AI 诊断" })).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("subject-1 项目额度"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "删除主体" }));
+    expect(confirmation).toHaveBeenCalled();
+    expect(await screen.findByText("已删除主体 subject-1")).toBeInTheDocument();
+
+    fireEvent.scroll(window);
+    expect(rafSpy).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledWith(2);
   });
 });
