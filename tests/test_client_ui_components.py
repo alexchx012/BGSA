@@ -4,9 +4,10 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from qfluentwidgets import LineEdit, TextEdit
+from qfluentwidgets import LineEdit, TextEdit, themeColor
 
 from bgsa.client import main as client_main
 from bgsa.client.theme import PALETTE, apply_workbench_theme, build_workbench_qss
@@ -27,6 +28,43 @@ from bgsa.client.widgets import (
 def _ensure_app() -> QApplication:
     """Return the active QApplication instance for offscreen widget tests."""
     return QApplication.instance() or QApplication([])
+
+
+def test_theme_uses_carbon_primary_palette_table_selection_and_slim_scrollbars():
+    """Verify theme enforces carbon primary fill, soft table selection palette/QSS, and slim scrollbars."""
+    qss = build_workbench_qss()
+    for snippet in (
+        "outline: 0;",
+        "QTableWidget::item:hover",
+        "QTableWidget::item:selected",
+        "QTableWidget::item:selected:active",
+        "QTableWidget::item:selected:!active",
+        "QScrollBar:vertical",
+        "QScrollBar:horizontal",
+        "QScrollBar::handle",
+        "QScrollBar::add-line",
+        "QScrollBar::sub-line",
+        "QScrollBar::add-page",
+        "QScrollBar::sub-page",
+    ):
+        assert snippet in qss
+
+    app = _ensure_app()
+    apply_workbench_theme(app)
+
+    assert themeColor().name().upper() == PALETTE["primary_fill"]
+    palette = app.palette()
+    expected_highlight = QColor(PALETTE["accent_soft"]).name().upper()
+    expected_text = QColor(PALETTE["ink"]).name().upper()
+    for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        assert (
+            palette.color(group, QPalette.ColorRole.Highlight).name().upper()
+            == expected_highlight
+        )
+        assert (
+            palette.color(group, QPalette.ColorRole.HighlightedText).name().upper()
+            == expected_text
+        )
 
 
 def test_theme_palette_uses_press_proof_ledger_tokens_without_banned_cliches():
@@ -196,6 +234,8 @@ def test_format_chat_transcript_html_escapes_html_and_preserves_plain_text():
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered
     assert "&lt;b&gt;material&lt;/b&gt;" in rendered
     assert "#B83B22" in rendered
+    assert "padding:7px 10px;" in rendered
+    assert "margin-bottom:8px;" in rendered
 
     editor = TextEdit()
     editor.setHtml(rendered)
@@ -375,4 +415,60 @@ def test_structured_spec_editor_switches_categories_and_syncs_without_signal_loo
     assert editor.values() == {"size": "a5", "page_count": 24, "binding": "saddle stitch"}
 
     editor.close()
+    app.processEvents()
+
+
+def test_tier_card_truncates_verbose_rationale_shows_overflow_and_avoids_empty_duplication():
+    """Verify TierCardWidget keeps rationale concise, shows overflow count, and deduplicates unchanged copy."""
+    app = _ensure_app()
+    economy_card = TierCardWidget(
+        {
+            "level": "economy",
+            "label": "经济型",
+            "per_set_fen": 3060,
+            "total_fen": 3060750,
+            "difference_from_standard_fen": -772510,
+            "difference_reason": "较标准型减少 ¥7,725.10，原因是主卡牌材质改为 paper、表面工艺改为 matte、盒型改为 regular",
+            "budget_total_fen": None,
+            "budget_conflict": False,
+            "changes": [
+                {"field_label": "材质", "from": "linen", "to": "paper"},
+                {"field_label": "表面工艺", "from": "gloss", "to": "matte"},
+                {"field_label": "盒型", "from": "magnetic", "to": "regular"},
+                {"field_label": "厚度", "from": "3 mm", "to": "1 mm"},
+                {"field_label": "尺寸", "from": "large", "to": "small"},
+                {"field_label": "装订方式", "from": "case", "to": "saddle stitch"},
+            ],
+        }
+    )
+    assert economy_card.rationale_label.text() == "较标准型减少 ¥7,725.10"
+    assert "，原因是" not in economy_card.rationale_label.text()
+    assert len(economy_card.diff_labels) == 4
+    assert economy_card.overflow_label is not None
+    assert economy_card.overflow_label.objectName() == "MutedLabel"
+    assert economy_card.overflow_label.text() == "另有 2 项调整"
+
+    standard_card = TierCardWidget(
+        {
+            "level": "standard",
+            "label": "标准型",
+            "per_set_fen": 3833,
+            "total_fen": 3833260,
+            "difference_from_standard_fen": 0,
+            "difference_reason": "与标准型总价相同，保持当前全部规格。",
+            "budget_total_fen": None,
+            "budget_conflict": False,
+            "changes": [],
+        }
+    )
+    assert standard_card.rationale_label.text() == "保持当前配置规格"
+    assert standard_card.overflow_label is None
+    label_texts = [
+        label.text() for label in standard_card.findChildren(type(standard_card.rationale_label))
+    ]
+    assert "保留当前规格配置" not in label_texts
+    assert not any("与标准型总价相同" in text for text in label_texts)
+
+    economy_card.close()
+    standard_card.close()
     app.processEvents()

@@ -1,4 +1,4 @@
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
 from qfluentwidgets import setThemeColor
 
@@ -354,11 +354,23 @@ QTableWidget {{
     gridline-color: {p['border_subtle']};
     selection-background-color: {p['accent_soft']};
     selection-color: {p['ink']};
+    outline: 0;
     font-size: 13px;
 }}
 
 QTableWidget::item {{
     padding: 6px 8px;
+}}
+
+QTableWidget::item:hover {{
+    background-color: {p['surface_hover']};
+}}
+
+QTableWidget::item:selected,
+QTableWidget::item:selected:active,
+QTableWidget::item:selected:!active {{
+    background-color: {p['accent_soft']};
+    color: {p['ink']};
 }}
 
 QHeaderView::section {{
@@ -406,14 +418,66 @@ QPushButton#PrimaryAction:hover {{
     background-color: {p['primary_hover']};
     border-color: {p['primary_hover']};
 }}
+
+QScrollBar:vertical {{
+    background: transparent;
+    width: 8px;
+    margin: 2px 0;
+}}
+
+QScrollBar:horizontal {{
+    background: transparent;
+    height: 8px;
+    margin: 0 2px;
+}}
+
+QScrollBar::handle:vertical {{
+    background-color: {p['border_strong']};
+    border-radius: 3px;
+    min-height: 28px;
+}}
+
+QScrollBar::handle:horizontal {{
+    background-color: {p['border_strong']};
+    border-radius: 3px;
+    min-width: 28px;
+}}
+
+QScrollBar::handle:hover {{
+    background-color: {p['ink_muted']};
+}}
+
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical,
+QScrollBar::add-line:horizontal,
+QScrollBar::sub-line:horizontal {{
+    width: 0px;
+    height: 0px;
+    border: none;
+    background: transparent;
+}}
+
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical,
+QScrollBar::add-page:horizontal,
+QScrollBar::sub-page:horizontal {{
+    background: transparent;
+}}
 """.strip()
 
 
 def apply_workbench_theme(app: QApplication) -> None:
-    """Apply the Heidelberg Press-Proof Ledger typography, accent, and QSS to QApplication."""
-    setThemeColor(PALETTE["accent"])
+    """Apply the Heidelberg Press-Proof Ledger typography, carbon primary color, selection palette, and QSS."""
+    setThemeColor(PALETTE["primary_fill"])
     font = QFont(UI_FONT_FAMILY)
     font.setPixelSize(13)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     app.setFont(font)
+    palette = app.palette()
+    highlight_color = QColor(PALETTE["accent_soft"])
+    highlighted_text = QColor(PALETTE["ink"])
+    for group in (QPalette.ColorGroup.Active, QPalette.ColorGroup.Inactive):
+        palette.setColor(group, QPalette.ColorRole.Highlight, highlight_color)
+        palette.setColor(group, QPalette.ColorRole.HighlightedText, highlighted_text)
+    app.setPalette(palette)
     app.setStyleSheet(build_workbench_qss())

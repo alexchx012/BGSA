@@ -403,6 +403,7 @@ class WorkbenchWindow(QMainWindow):
         self.chat_history = TextEdit(panel)
         self.chat_history.setObjectName("ChatTranscript")
         self.chat_history.setReadOnly(True)
+        self.chat_history.document().setDocumentMargin(6)
         layout.addWidget(self.chat_history, 1)
 
         compose_row = QHBoxLayout()
@@ -450,6 +451,7 @@ class WorkbenchWindow(QMainWindow):
         self.quote_history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.quote_history_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.quote_history_table.setAlternatingRowColors(True)
+        self._configure_ledger_table(self.quote_history_table)
         self.quote_history_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
         )
@@ -476,7 +478,15 @@ class WorkbenchWindow(QMainWindow):
         self.quote_detail_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.quote_detail_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.quote_detail_table.setAlternatingRowColors(True)
-        self.quote_detail_table.horizontalHeader().setStretchLastSection(True)
+        self._configure_ledger_table(self.quote_detail_table)
+        detail_header = self.quote_detail_table.horizontalHeader()
+        detail_header.setStretchLastSection(False)
+        for column in (1, 3, 5, 6):
+            detail_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        for column, width in ((0, 108), (2, 112), (4, 140)):
+            detail_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Interactive)
+            self.quote_detail_table.setColumnWidth(column, width)
+        detail_header.setSectionResizeMode(7, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.quote_detail_table, 2)
         return page
 
@@ -524,7 +534,12 @@ class WorkbenchWindow(QMainWindow):
         self.quote_options_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.quote_options_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.quote_options_table.setAlternatingRowColors(True)
-        self.quote_options_table.horizontalHeader().setStretchLastSection(True)
+        self._configure_ledger_table(self.quote_options_table)
+        options_header = self.quote_options_table.horizontalHeader()
+        options_header.setStretchLastSection(False)
+        for column in (0, 1, 2, 3, 5):
+            options_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        options_header.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.quote_options_table.itemSelectionChanged.connect(self._show_selected_quote_option)
         self.quote_options_table.setMinimumHeight(130)
         layout.addWidget(self.quote_options_table)
@@ -547,7 +562,15 @@ class WorkbenchWindow(QMainWindow):
         self.option_constraints_table.setMinimumHeight(140)
         self.option_constraints_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.option_constraints_table.setAlternatingRowColors(True)
-        self.option_constraints_table.horizontalHeader().setStretchLastSection(True)
+        self._configure_ledger_table(self.option_constraints_table)
+        constraints_header = self.option_constraints_table.horizontalHeader()
+        constraints_header.setStretchLastSection(False)
+        for column in (2, 4):
+            constraints_header.setSectionResizeMode(
+                column, QHeaderView.ResizeMode.ResizeToContents
+            )
+        for column in (1, 3):
+            constraints_header.setSectionResizeMode(column, QHeaderView.ResizeMode.Stretch)
         self.option_constraints_table.itemChanged.connect(self._on_constraint_item_changed)
         layout.addWidget(self.option_constraints_table)
 
@@ -596,7 +619,14 @@ class WorkbenchWindow(QMainWindow):
         self.bom_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.bom_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.bom_table.setAlternatingRowColors(True)
-        self.bom_table.horizontalHeader().setStretchLastSection(True)
+        self._configure_ledger_table(self.bom_table)
+        bom_header = self.bom_table.horizontalHeader()
+        bom_header.setStretchLastSection(False)
+        for column in (1, 4, 5, 6):
+            bom_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        bom_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        self.bom_table.setColumnWidth(2, 116)
+        bom_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.bom_table.itemSelectionChanged.connect(self._load_selected_component)
         top_layout.addWidget(self.bom_table, 1)
 
@@ -748,9 +778,22 @@ class WorkbenchWindow(QMainWindow):
         self.changes_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.changes_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.changes_table.setAlternatingRowColors(True)
-        self.changes_table.horizontalHeader().setStretchLastSection(True)
+        self._configure_ledger_table(self.changes_table)
+        changes_header = self.changes_table.horizontalHeader()
+        changes_header.setStretchLastSection(False)
+        for column in (0, 1, 3):
+            changes_header.setSectionResizeMode(column, QHeaderView.ResizeMode.ResizeToContents)
+        changes_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         layout.addWidget(self.changes_table, 1)
         return page
+
+    @staticmethod
+    def _configure_ledger_table(table: QTableWidget) -> None:
+        """Apply shared press-proof ledger defaults to a table widget."""
+        table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(32)
+        table.setShowGrid(True)
+        table.setHorizontalScrollMode(QTableWidget.ScrollMode.ScrollPerPixel)
 
     @staticmethod
     def _field_label(text: str, parent: QWidget) -> QLabel:
@@ -1358,8 +1401,7 @@ class WorkbenchWindow(QMainWindow):
             self.price_sub_label.setText(f"缺 {len(blockers)} 项必填 · {len(history)} 版历史")
         elif current_quote:
             self.quote_status_label.setText(
-                f"当前{'部分' if current_quote.get('is_partial') else '完整'}报价 "
-                f"{_format_money(current_quote['total_fen'])} · "
+                f"当前{'部分' if current_quote.get('is_partial') else '完整'}报价 · "
                 f"{format_timestamp_short(current_quote.get('created_at'))}"
             )
             self.price_hero_label.setText(f"{_format_money(current_quote['per_set_fen'])} / 套")
