@@ -298,4 +298,56 @@ describe("administrator access management", () => {
       path === "/admin/projects/project-1" && init?.method === "DELETE"
     ))).toBe(true);
   });
+
+  it("omits decorative filler copy across login, password change, and dashboard", async () => {
+    const fetchMock = fetchByRoute({
+      "POST /admin/auth/session": () =>
+        jsonResponse({ access_token: "admin-session", must_change_password: true }),
+      "POST /admin/auth/password": () => new Response(null, { status: 204 }),
+      "GET /admin/settings/trial": () => jsonResponse({ enabled: false }),
+      "GET /admin/subjects": () => jsonResponse([]),
+      "GET /admin/projects": () => jsonResponse([]),
+      "GET /admin/diagnostics?limit=100": () => jsonResponse([]),
+      "GET /admin/quote-rules": () =>
+        jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    expect(screen.getByRole("heading", { name: "管理员登录" })).toBeInTheDocument();
+    expect(screen.queryByText("欢迎回来")).not.toBeInTheDocument();
+    expect(screen.queryByText("使用管理员账号继续")).not.toBeInTheDocument();
+    expect(screen.queryByText("管理员密码仅以安全哈希保存在服务端。")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("管理员账号"), { target: { value: "ops-admin" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "initial-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+
+    expect(await screen.findByRole("heading", { name: "首次登录需要修改密码" })).toBeInTheDocument();
+    expect(screen.queryByText("账号安全")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("新密码")).toHaveAttribute("placeholder", "至少 12 位");
+
+    fireEvent.change(screen.getByLabelText("当前密码"), { target: { value: "initial-password" } });
+    fireEvent.change(screen.getByLabelText("新密码"), { target: { value: "long-secure-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存新密码" }));
+
+    expect(await screen.findByRole("heading", { name: "访问授权" })).toBeInTheDocument();
+    expect(screen.getByText("ops-admin")).toBeInTheDocument();
+    for (const banned of [
+      "管理空间",
+      "安全会话已连接",
+      "AD",
+      "已登记主体",
+      "服务端项目概要",
+      "注册政策",
+      "客户访问管理",
+      "只读概要",
+      "模拟计价",
+      "BGSA 管理控制台 · 客户内容仅按授权边界处理",
+      "修改草稿不会改变客户报价",
+      "客户项目名称与配置内容不会显示在此列表中",
+    ]) {
+      expect(screen.queryByText(new RegExp(banned))).not.toBeInTheDocument();
+    }
+  });
 });
