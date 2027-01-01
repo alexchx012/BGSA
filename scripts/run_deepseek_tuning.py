@@ -447,9 +447,10 @@ def quote_value_entries(calls: list[dict]) -> tuple[list[dict], list[dict]]:
 def money_audit_v2(answer: str, calls: list[dict]) -> dict:
     quotes, authorized_entries = quote_value_entries(calls)
     reported_amounts = baseline.extract_money_amounts(answer)
+    authorized_amounts = {entry["amount_fen"] for entry in authorized_entries}
     violations = [
         amount for amount in reported_amounts
-        if not any(entry["amount_fen"] == amount for entry in authorized_entries)
+        if amount not in authorized_amounts
     ]
     return {
         "version": MONEY_AUDIT_VERSION,

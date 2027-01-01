@@ -1748,7 +1748,10 @@ def create_app(
                         }, False
 
             field_sources = arguments.get("field_sources")
-            validation = validate_chat_field_sources(name, arguments, field_sources, project_bom(project))
+            current_bom = project_bom(project)
+            validation = validate_chat_field_sources(
+                name, arguments, field_sources, current_bom
+            )
             if validation["error"]:
                 return {"error": validation["error"]}, False
             if validation["pending"]:
@@ -1823,7 +1826,7 @@ def create_app(
                 return {"status": "already_committed"}, True
 
             try:
-                bom = project_bom(project)
+                bom = deepcopy(current_bom)
                 if name == "add_component":
                     item = normalized_component(
                         component_payload, bom["production_set_count"]

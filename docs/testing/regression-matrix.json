@@ -143,7 +143,7 @@
     {
       "id": "R21",
       "requirement": "最多五次串行工具调用并返回停止说明",
-      "tests": ["tests/test_chat_api.py::test_chat_tool_loop_stops_after_five_calls_without_reverting_writes"]
+      "tests": ["tests/test_chat_api.py::test_chat_tool_loop_stops_after_five_successful_tool_calls"]
     },
     {
       "id": "R22",

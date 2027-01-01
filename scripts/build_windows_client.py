@@ -67,10 +67,12 @@ def verify_bundle(
             raise ValueError(f"Sensitive file found in client bundle: {path.relative_to(bundle_dir)}")
         if path.suffix.lower() in {".key", ".p12", ".pfx"}:
             raise ValueError(f"Private key file found in client bundle: {path.relative_to(bundle_dir)}")
-        if path.suffix.lower() == ".pem" and any(
-            marker in path.read_bytes() for marker in PRIVATE_KEY_MARKERS
-        ):
-            raise ValueError(f"Private key material found in client bundle: {path.relative_to(bundle_dir)}")
+        if path.suffix.lower() == ".pem":
+            contents = path.read_bytes()
+            if any(marker in contents for marker in PRIVATE_KEY_MARKERS):
+                raise ValueError(
+                    f"Private key material found in client bundle: {path.relative_to(bundle_dir)}"
+                )
 
     executable = bundle_dir / "BGSA.exe"
     if not executable.is_file():

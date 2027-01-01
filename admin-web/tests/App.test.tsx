@@ -10,6 +10,16 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function fetchByRoute(routes: Record<string, () => Response>) {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const method = init?.method ?? "GET";
+    const handler = routes[`${method} ${String(input)}`];
+    return handler
+      ? handler()
+      : jsonResponse({ detail: { code: "unexpected_test_request" } }, 404);
+  });
+}
+
 describe("administrator access management", () => {
   afterEach(() => {
     cleanup();
@@ -18,14 +28,17 @@ describe("administrator access management", () => {
   });
 
   it("forces an initial password change before showing the dashboard", async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "admin-session", must_change_password: true }))
-      .mockResolvedValueOnce(new Response(null, { status: 204 }))
-      .mockResolvedValueOnce(jsonResponse({ enabled: true }))
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }));
+    const fetchMock = fetchByRoute({
+      "POST /admin/auth/session": () =>
+        jsonResponse({ access_token: "admin-session", must_change_password: true }),
+      "POST /admin/auth/password": () => new Response(null, { status: 204 }),
+      "GET /admin/settings/trial": () => jsonResponse({ enabled: true }),
+      "GET /admin/subjects": () => jsonResponse([]),
+      "GET /admin/projects": () => jsonResponse([]),
+      "GET /admin/diagnostics?limit=100": () => jsonResponse([]),
+      "GET /admin/quote-rules": () =>
+        jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }),
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
@@ -43,32 +56,30 @@ describe("administrator access management", () => {
   });
 
   it("shows a new access key once and keeps it out of browser storage", async () => {
-    const fetchMock = vi.fn()
-      .mockResolvedValueOnce(jsonResponse({ access_token: "admin-session", must_change_password: false }))
-      .mockResolvedValueOnce(jsonResponse({ enabled: false }))
-      .mockResolvedValueOnce(jsonResponse([
-        {
-          subject_id: "subject-1",
-          project_limit: 2,
-          projects_created: 1,
-          status: "active",
-          created_at: "2026-01-01T00:00:00+00:00",
-          access_key: null,
-        },
-      ]))
-      .mockResolvedValueOnce(jsonResponse([{ project_id: "project-1", subject_id: "subject-1" }]))
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }))
-      .mockResolvedValueOnce(jsonResponse({
+    const subject = {
+      subject_id: "subject-1",
+      project_limit: 2,
+      projects_created: 1,
+      status: "active",
+      created_at: "2026-01-01T00:00:00+00:00",
+      access_key: null,
+    };
+    const fetchMock = fetchByRoute({
+      "POST /admin/auth/session": () =>
+        jsonResponse({ access_token: "admin-session", must_change_password: false }),
+      "GET /admin/settings/trial": () => jsonResponse({ enabled: false }),
+      "GET /admin/subjects": () => jsonResponse([subject]),
+      "GET /admin/projects": () =>
+        jsonResponse([{ project_id: "project-1", subject_id: "subject-1" }]),
+      "GET /admin/diagnostics?limit=100": () => jsonResponse([]),
+      "GET /admin/quote-rules": () =>
+        jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }),
+      "POST /admin/subjects/subject-1/access-key": () => jsonResponse({
         key_id: "key-1",
         access_key: "one-time-secret-value",
         status: "active",
-      }, 201))
-      .mockResolvedValueOnce(jsonResponse({ enabled: false }))
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse([{ project_id: "project-1", subject_id: "subject-1" }]))
-      .mockResolvedValueOnce(jsonResponse([]))
-      .mockResolvedValueOnce(jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }));
+      }, 201),
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     render(<App />);
@@ -76,8 +87,17 @@ describe("administrator access management", () => {
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "secure-password" } });
     fireEvent.click(screen.getByRole("button", { name: "登录" }));
 
+    const ruleDraft = JSON.stringify({ base_unit_price_fen: { card: 36 } });
+    fireEvent.change(await screen.findByLabelText("报价规则草稿 JSON"), {
+      target: { value: ruleDraft },
+    });
+    fireEvent.change(await screen.findByLabelText("subject-1 项目额度"), {
+      target: { value: "9" },
+    });
     fireEvent.click(await screen.findByRole("button", { name: "发放密钥" }));
     expect(await screen.findByText("one-time-secret-value")).toBeInTheDocument();
+    expect(screen.getByLabelText("报价规则草稿 JSON")).toHaveValue(ruleDraft);
+    expect(screen.getByLabelText("subject-1 项目额度")).toHaveValue("9");
     fireEvent.click(screen.getByRole("button", { name: "关闭明文密钥" }));
 
     await waitFor(() => expect(screen.queryByText("one-time-secret-value")).not.toBeInTheDocument());

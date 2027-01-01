@@ -356,17 +356,7 @@ def test_correction_of_pending_candidate_cancels_old_candidate_and_reprocesses(t
 
 
 def test_missing_update_target_can_be_repaired_before_write(tmp_path):
-    model = ScriptedModel([
-        AIMessage(content="", tool_calls=[{
-            "name": "update_component", "args": {"entry_id": "wrong-target", "name": "角色牌组"},
-            "id": "wrong-update-target",
-        }]),
-        AIMessage(content="", tool_calls=[{
-            "name": "update_component", "args": {"entry_id": "placeholder", "name": "角色牌组"},
-            "id": "correct-update-target",
-        }]),
-        final("committed"),
-    ])
+    model = ScriptedModel([])
     app = create_app(
         f"sqlite:///{tmp_path / 'repair-update-target.db'}",
         trial_mode=True,
@@ -511,14 +501,7 @@ def test_subject_revocation_between_tool_calls_stops_the_next_operation(tmp_path
 
 
 def test_inferred_component_target_requires_confirmation_without_crashing(tmp_path):
-    model = ScriptedModel([AIMessage(content="", tool_calls=[{
-        "name": "update_component",
-        "args": {
-            "entry_id": "placeholder", "name": "角色牌组",
-            "field_sources": {"entry_id": "inferred", "name": "explicit"},
-        },
-        "id": "inferred-component-target",
-    }])])
+    model = ScriptedModel([])
     app = create_app(
         f"sqlite:///{tmp_path / 'inferred-component-target.db'}",
         trial_mode=True,
@@ -562,15 +545,7 @@ def test_inferred_component_target_requires_confirmation_without_crashing(tmp_pa
 
 
 def test_cross_project_component_id_is_rejected(tmp_path):
-    model = ScriptedModel(
-        [
-            AIMessage(content="", tool_calls=[{
-                "name": "update_component",
-                "args": {"entry_id": "placeholder", "name": "被篡改条目"},
-                "id": "cross-project-update",
-            }])
-        ]
-    )
+    model = ScriptedModel([])
     app = create_app(
         f"sqlite:///{tmp_path / 'cross-project-entry.db'}",
         trial_mode=True,
@@ -660,14 +635,7 @@ def test_assumed_nonblocking_field_is_exposed_as_quote_assumption(tmp_path):
 
 
 def test_committed_write_marks_persisted_quote_stale(tmp_path):
-    model = ScriptedModel([
-        AIMessage(content="", tool_calls=[{
-            "name": "update_component",
-            "args": {"entry_id": "placeholder", "name": "角色牌组"},
-            "id": "update-after-quote",
-        }]),
-        final("committed"),
-    ])
+    model = ScriptedModel([])
     app = create_app(
         f"sqlite:///{tmp_path / 'stale-quote-after-chat-write.db'}",
         trial_mode=True,
@@ -1410,7 +1378,7 @@ def test_chat_field_update_changes_only_the_named_component_field(tmp_path):
     assert bom["items"][0]["quantity_per_set"] == 54
 
 
-def test_chat_tool_loop_stops_after_five_calls_without_reverting_writes(tmp_path):
+def test_chat_tool_loop_stops_after_five_successful_tool_calls(tmp_path):
     responses = [
         AIMessage(
             content="",
@@ -1438,6 +1406,7 @@ def test_chat_tool_loop_stops_after_five_calls_without_reverting_writes(tmp_path
             headers={**headers, **write_headers()},
             json={"expected_version": 1, "message": "查看配置"},
         )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
 
     assert response.status_code == 502
     assert "五个成功工具轮次上限" in response.json()["answer"]
@@ -1445,6 +1414,8 @@ def test_chat_tool_loop_stops_after_five_calls_without_reverting_writes(tmp_path
     assert response.json()["error_code"] == "tool_round_limit"
     assert len(response.json()["tool_steps"]) == 5
 
+    assert bom["project_version"] == 1
+    assert bom["items"] == []
 
 def test_chat_rejects_parallel_tool_requests_without_writing(tmp_path):
     model = ScriptedModel(

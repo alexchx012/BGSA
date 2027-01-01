@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from bgsa.server.app import create_app
-from bgsa.server.database import AdminAccount, AccessKey, create_session_factory
+from bgsa.server.database import AdminAccount, AccessKey, Project, create_session_factory
 
 
 def project_write_headers(auth_headers: dict, operation: str) -> dict:
@@ -108,6 +108,56 @@ def test_admin_can_set_trial_policy_and_project_quota(tmp_path):
     assert quota.json()["project_limit"] == 2
     assert blocked.status_code == 403
     assert blocked.json()["detail"]["code"] == "project_creation_requires_access_key"
+
+
+def test_admin_project_status_rejects_a_quote_owned_by_another_project(tmp_path):
+    app, client = create_admin_client(tmp_path, trial_mode=True)
+    with client:
+        admin_headers = log_in_and_change_initial_password(client)
+        quote_ids = []
+        project_ids = []
+        for nickname in ("Milo", "Nora"):
+            customer = client.post("/auth/session", json={"nickname": nickname}).json()
+            customer_headers = {"Authorization": f"Bearer {customer['access_token']}"}
+            project = client.post(
+                "/projects",
+                headers=project_write_headers(customer_headers, f"project-{nickname}"),
+                json={"name": f"{nickname} project"},
+            ).json()
+            project_id = project["project_id"]
+            project_ids.append(project_id)
+            component = client.post(
+                f"/projects/{project_id}/components",
+                headers=project_write_headers(customer_headers, f"component-{nickname}"),
+                json={
+                    "expected_version": 1,
+                    "category": "card",
+                    "name": "Main deck",
+                    "quantity_per_set": 54,
+                    "specifications": {"size": "standard", "material": "paper"},
+                },
+            )
+            assert component.status_code == 201
+            quote = client.post(
+                f"/projects/{project_id}/quotes",
+                headers=project_write_headers(customer_headers, f"quote-{nickname}"),
+                json={"expected_version": 2},
+            )
+            assert quote.status_code == 201
+            quote_ids.append(quote.json()["quote_id"])
+
+        with app.state.session_factory() as session:
+            project = session.get(Project, project_ids[0])
+            project.content = {**project.content, "current_quote_id": quote_ids[1]}
+            session.commit()
+
+        response = client.get("/admin/projects", headers=admin_headers)
+
+    assert response.status_code == 200
+    summaries = {item["project_id"]: item for item in response.json()}
+    assert summaries[project_ids[0]]["quote_status"] == "outdated"
+    assert summaries[project_ids[0]]["quote_total_fen"] is None
+    assert summaries[project_ids[1]]["quote_status"] == "current"
 
 
 def test_key_cleartext_is_one_time_and_rotation_preserves_existing_project_access(tmp_path):

@@ -44,6 +44,7 @@ def test_admin_diagnostics_are_allowlisted_and_expire_without_deleting_receipts(
             },
         )
         assert response.status_code == 200
+        assistant_reply = response.json()["answer"]
         assert response.json()["tool_steps"][0]["status"] == "committed"
 
         factory = app.state.session_factory
@@ -88,7 +89,8 @@ def test_admin_diagnostics_are_allowlisted_and_expire_without_deleting_receipts(
     assert "PRIVATE_CUSTOMER_PROMPT" not in diagnostics.text
     assert "PRIVATE_COMPONENT_NAME" not in diagnostics.text
     assert "PRIVATE_TOOL_ARGUMENT" not in diagnostics.text
-    assert "PRIVATE_ASSISTANT_REPLY" not in diagnostics.text
+    assert assistant_reply
+    assert assistant_reply not in diagnostics.text
     assert project_summaries.status_code == 200
     summary = project_summaries.json()[0]
     assert summary["project_id"] == project["project_id"]

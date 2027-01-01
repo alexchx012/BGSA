@@ -1,4 +1,5 @@
 import ast
+from functools import lru_cache
 import json
 from pathlib import Path
 
@@ -45,12 +46,17 @@ def test_real_model_evaluation_has_ten_distinct_scenarios():
 
 def regression_test_exists(nodeid: str) -> bool:
     file_name, function_name = nodeid.split("::", maxsplit=1)
+    return function_name in regression_test_names(file_name)
+
+
+@lru_cache(maxsize=None)
+def regression_test_names(file_name: str) -> frozenset[str]:
     test_path = MATRIX_PATH.parents[2] / file_name
     if not test_path.is_file():
-        return False
+        return frozenset()
     module = ast.parse(test_path.read_text(encoding="utf-8"))
-    return any(
-        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and node.name == function_name
+    return frozenset(
+        node.name
         for node in module.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     )

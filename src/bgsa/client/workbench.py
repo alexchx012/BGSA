@@ -122,10 +122,7 @@ class ProjectWorkspace:
             payload,
             lambda operation_ids: self.api.create_project(name, payload["content"], operation_ids),
         )
-        self.refresh_projects()
-        self.current_project = project
-        self.reload_bom()
-        self._cache_project_context()
+        self._refresh_after_write("create_project", None, project)
         return project
 
     def select_project(self, project_id: str) -> dict[str, Any]:
@@ -140,7 +137,6 @@ class ProjectWorkspace:
             return self.current_project
         self.current_project = self.api.get_project(project_id)
         self.reload_bom()
-        self._cache_project_context()
         return self.current_project
 
     def reload_bom(self) -> dict[str, Any]:
@@ -444,6 +440,7 @@ class ProjectWorkspace:
             lambda ids: self.api.update_project(project_id, version, changes, ids),
         )
         self.refresh_projects()
+        self.list_changes()
         self.clear_draft(project_id)
         return self.current_project
 
@@ -456,10 +453,12 @@ class ProjectWorkspace:
         self.refresh_projects()
         return self.current_project
 
-    def list_changes(self) -> list[dict[str, Any]]:
+    def list_changes(self, use_cache: bool = False) -> list[dict[str, Any]]:
         if self.current_project is None:
             return []
         if self.offline:
+            return deepcopy(self.local_state.get("cached_changes", []))
+        if use_cache:
             return deepcopy(self.local_state.get("cached_changes", []))
         records = self.api.list_changes(self.current_project["project_id"])
         self.local_state["cached_changes"] = deepcopy(records)
@@ -580,49 +579,25 @@ class ProjectWorkspace:
         operation_ids = (operation_id, step_id)
         kind = record["kind"]
         if kind == "create_project":
-            result = self._perform_write(
-                kind,
-                None,
-                payload,
-                lambda ids: self.api.create_project(
-                    payload["name"], payload["content"], ids
-                ),
-                operation_ids,
+            action = lambda ids: self.api.create_project(
+                payload["name"], payload["content"], ids
             )
         elif kind == "project_update":
             changes = {key: value for key, value in payload.items() if key != "expected_version"}
-            result = self._perform_write(
-                kind,
-                project_id,
-                payload,
-                lambda ids: self.api.update_project(
-                    project_id, payload["expected_version"], changes, ids
-                ),
-                operation_ids,
+            action = lambda ids: self.api.update_project(
+                project_id, payload["expected_version"], changes, ids
             )
         elif kind == "bom_update":
-            result = self._perform_write(
-                kind,
+            action = lambda ids: self.api.update_bom(
                 project_id,
-                payload,
-                lambda ids: self.api.update_bom(
-                    project_id,
-                    payload["production_set_count"],
-                    payload["expected_version"],
-                    ids,
-                ),
-                operation_ids,
+                payload["production_set_count"],
+                payload["expected_version"],
+                ids,
             )
         elif kind == "component_create":
             component = {key: value for key, value in payload.items() if key != "expected_version"}
-            result = self._perform_write(
-                kind,
-                project_id,
-                payload,
-                lambda ids: self.api.create_component(
-                    project_id, component, payload["expected_version"], ids
-                ),
-                operation_ids,
+            action = lambda ids: self.api.create_component(
+                project_id, component, payload["expected_version"], ids
             )
         elif kind == "component_update":
             component = {
@@ -630,81 +605,58 @@ class ProjectWorkspace:
                 for key, value in payload.items()
                 if key not in {"entry_id", "expected_version"}
             }
-            result = self._perform_write(
-                kind,
+            action = lambda ids: self.api.update_component(
                 project_id,
-                payload,
-                lambda ids: self.api.update_component(
-                    project_id,
-                    payload["entry_id"],
-                    component,
-                    payload["expected_version"],
-                    ids,
-                ),
-                operation_ids,
+                payload["entry_id"],
+                component,
+                payload["expected_version"],
+                ids,
             )
         elif kind == "component_remove":
-            result = self._perform_write(
-                kind,
+            action = lambda ids: self.api.remove_component(
                 project_id,
-                payload,
-                lambda ids: self.api.remove_component(
-                    project_id,
-                    payload["entry_id"],
-                    payload["expected_version"],
-                    ids,
-                ),
-                operation_ids,
+                payload["entry_id"],
+                payload["expected_version"],
+                ids,
             )
         elif kind == "quote_create":
-            result = self._perform_write(
-                kind,
-                project_id,
-                payload,
-                lambda ids: self.api.create_quote(
-                    project_id, payload["expected_version"], *ids
-                ),
-                operation_ids,
+            action = lambda ids: self.api.create_quote(
+                project_id, payload["expected_version"], *ids
             )
         elif kind == "chat":
-            result = self._perform_write(
-                kind,
+            action = lambda ids: self.api.send_chat_message(
                 project_id,
-                payload,
-                lambda ids: self.api.send_chat_message(
-                    project_id,
-                    payload["message"],
-                    payload["expected_version"],
-                    ids,
-                ),
-                operation_ids,
+                payload["message"],
+                payload["expected_version"],
+                ids,
             )
         elif kind == "undo_change":
-            result = self._perform_write(
-                kind,
+            action = lambda ids: self.api.undo_change(
                 project_id,
-                payload,
-                lambda ids: self.api.undo_change(
-                    project_id,
-                    payload["change_version"],
-                    payload["expected_version"],
-                    ids,
-                ),
-                operation_ids,
+                payload["change_version"],
+                payload["expected_version"],
+                ids,
             )
         else:
             raise ApiError(400, "pending_operation_type_unsupported")
 
+        result = self._perform_write(
+            kind, project_id, payload, action, operation_ids
+        )
+        self._refresh_after_write(kind, project_id, result)
+        return result
+
+    def _refresh_after_write(
+        self, kind: str, project_id: str | None, result: dict[str, Any]
+    ) -> None:
         if kind == "create_project":
             self.refresh_projects()
             self.current_project = result
             self.reload_bom()
-            self._cache_project_context()
         elif project_id == (
             self.current_project["project_id"] if self.current_project is not None else None
         ):
             self.reload_current_project()
-        return result
 
     def discard_pending_operation(self, operation_id: str, step_id: str) -> None:
         self._remove_pending(operation_id, step_id)

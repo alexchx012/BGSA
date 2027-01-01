@@ -93,6 +93,9 @@ def run_evaluation(output_path: Path, retry_failed: bool = False) -> dict:
             trial_mode=True,
         )
         with TestClient(app, raise_server_exceptions=False) as client:
+            scenario_order = {
+                item["id"]: index for index, item in enumerate(scenarios)
+            }
             for scenario in pending_scenarios:
                 print(f"Running {scenario['id']} against {model_name}", flush=True)
                 try:
@@ -132,7 +135,6 @@ def run_evaluation(output_path: Path, retry_failed: bool = False) -> dict:
                     item for item in report["scenarios"] if item["id"] != scenario["id"]
                 ]
                 report["scenarios"].append(result)
-                scenario_order = {item["id"]: index for index, item in enumerate(scenarios)}
                 report["scenarios"].sort(key=lambda item: scenario_order[item["id"]])
                 write_report(output_path, report)
         app.state.session_factory.kw["bind"].dispose()

@@ -18,6 +18,39 @@ from bgsa.server.app import create_app
 import bgsa.server.app as server_app_module
 
 
+class MessageBoxButton:
+    def __init__(self, label):
+        self.label = label
+
+
+class MessageBoxStub:
+    ButtonRole = SimpleNamespace(AcceptRole=1, DestructiveRole=2, RejectRole=3)
+
+    def __init__(self, _parent):
+        self.buttons = []
+
+    def setWindowTitle(self, _title):
+        pass
+
+    def setText(self, _text):
+        pass
+
+    def addButton(self, label, _role):
+        button = MessageBoxButton(label)
+        self.buttons.append(button)
+        return button
+
+    def exec(self):
+        self.selected = self.selected_button()
+
+    def clickedButton(self):
+        return self.selected
+
+
+def connection_failure(request):
+    raise httpx.ConnectError("offline", request=request)
+
+
 class MemoryCredentialStore:
     def __init__(self):
         self.token = None
@@ -116,32 +149,9 @@ def test_window_requires_a_draft_decision_before_switching_subject(
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class Button:
-        def __init__(self, label):
-            self.label = label
-
-    class SwitchDialog:
-        ButtonRole = SimpleNamespace(AcceptRole=1, DestructiveRole=2, RejectRole=3)
-
-        def __init__(self, _parent):
-            self.buttons = []
-
-        def setWindowTitle(self, _title):
-            pass
-
-        def setText(self, _text):
-            pass
-
-        def addButton(self, label, _role):
-            button = Button(label)
-            self.buttons.append(button)
-            return button
-
-        def exec(self):
-            self.selected = next(button for button in self.buttons if button.label == decision)
-
-        def clickedButton(self):
-            return self.selected
+    class SwitchDialog(MessageBoxStub):
+        def selected_button(self):
+            return next(button for button in self.buttons if button.label == decision)
 
     monkeypatch.setattr(window_module, "QMessageBox", SwitchDialog)
     monkeypatch.setattr(window_module.QInputDialog, "getText", lambda *_args: ("valid-key", True))
@@ -184,32 +194,9 @@ def test_failed_subject_switch_does_not_discard_a_draft(tmp_path, monkeypatch):
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class Button:
-        def __init__(self, label):
-            self.label = label
-
-    class DiscardDialog:
-        ButtonRole = SimpleNamespace(AcceptRole=1, DestructiveRole=2, RejectRole=3)
-
-        def __init__(self, _parent):
-            self.buttons = []
-
-        def setWindowTitle(self, _title):
-            pass
-
-        def setText(self, _text):
-            pass
-
-        def addButton(self, label, _role):
-            button = Button(label)
-            self.buttons.append(button)
-            return button
-
-        def exec(self):
-            self.selected = self.buttons[1]
-
-        def clickedButton(self):
-            return self.selected
+    class DiscardDialog(MessageBoxStub):
+        def selected_button(self):
+            return next(button for button in self.buttons if button.label == "丢弃草稿")
 
     monkeypatch.setattr(window_module, "QMessageBox", DiscardDialog)
     monkeypatch.setattr(
@@ -309,7 +296,7 @@ def test_committed_write_with_lost_response_is_recovered_without_replay(tmp_path
     ("transport_handler", "expected_reason"),
     [
         (
-            lambda request: (_ for _ in ()).throw(httpx.ConnectError("offline", request=request)),
+            connection_failure,
             "service_unavailable",
         ),
         (

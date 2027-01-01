@@ -7,6 +7,9 @@ from bgsa.api_contract import CLIENT_API_VERSION_HEADER
 from bgsa.client.settings import CLIENT_API_VERSION
 
 
+WRITE_METHODS = frozenset({"POST", "PATCH", "PUT", "DELETE"})
+
+
 class ApiError(RuntimeError):
     def __init__(self, status_code: int, code: str, detail: dict[str, Any] | None = None):
         super().__init__(code)
@@ -272,14 +275,15 @@ class BgsaApiClient:
         payload: dict[str, Any] | None = None,
         operation_ids: tuple[str, str] | None = None,
     ) -> Any:
-        if method in {"POST", "PATCH", "PUT", "DELETE"} and self.api_compatible is False:
+        is_write = method in WRITE_METHODS
+        if is_write and self.api_compatible is False:
             raise ApiError(426, "client_api_incompatible")
         headers = {}
-        if method in {"POST", "PATCH", "PUT", "DELETE"}:
+        if is_write:
             headers[CLIENT_API_VERSION_HEADER] = str(self.client_api_version)
         if self.access_token:
             headers["Authorization"] = f"Bearer {self.access_token}"
-        if method in {"POST", "PATCH", "PUT", "DELETE"}:
+        if is_write:
             operation_id, step_id = operation_ids or (str(uuid4()), str(uuid4()))
             headers["X-Operation-Id"] = operation_id
             headers["Idempotency-Key"] = step_id

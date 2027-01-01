@@ -73,6 +73,10 @@ class WorkbenchController(QObject):
         self.scenario_key: str = "normal"
         self.pending_draft: str = ""
         self._undo_stack: list[tuple[int, ConfigProject]] = []
+        self._plan_preview_cache_key: tuple[int, int] | None = None
+        self._plan_preview_cache: list[
+            tuple[PlanOption, list[tuple[str, str, str]], QuoteRecord]
+        ] = []
 
     @property
     def active_project(self) -> ConfigProject:
@@ -84,6 +88,19 @@ class WorkbenchController(QObject):
             if c.entry_id == self.selected_entry_id:
                 return c
         return self.active_project.components[0] if self.active_project.components else None
+
+    def plan_previews(
+        self,
+    ) -> list[tuple[PlanOption, list[tuple[str, str, str]], QuoteRecord]]:
+        project = self.active_project
+        cache_key = (id(project), project.version)
+        if cache_key != self._plan_preview_cache_key:
+            self._plan_preview_cache = [
+                (plan, *preview_plan(project, plan))
+                for plan in build_three_tier_plans(project)
+            ]
+            self._plan_preview_cache_key = cache_key
+        return self._plan_preview_cache
 
     @property
     def can_undo(self) -> bool:
@@ -987,10 +1004,7 @@ class PlanComparisonWidget(QWidget):
 
         proj = self.controller.active_project
         cur_q = proj.quotes[0]
-        plans = build_three_tier_plans(proj)
-
-        for plan in plans:
-            diffs, proj_q = preview_plan(proj, plan)
+        for plan, diffs, proj_q in self.controller.plan_previews():
             delta = proj_q.batch_total - cur_q.batch_total
             sign = "+" if delta >= 0 else ""
 

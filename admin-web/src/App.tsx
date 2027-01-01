@@ -54,8 +54,25 @@ function App() {
     setQuoteRules(ruleState);
     setRuleDraftText(JSON.stringify(ruleState.draft_rules, null, 2));
     setQuotaDrafts(
-      Object.fromEntries(nextSubjects.map((subject) => [subject.subject_id, `${subject.project_limit}`])),
+      Object.fromEntries(
+        nextSubjects.map((subject) => [subject.subject_id, `${subject.project_limit}`]),
+      ),
     );
+  }
+
+  async function refreshQuoteRules(sessionToken: string) {
+    const ruleState = await request<QuoteRuleState>("/admin/quote-rules", sessionToken);
+    setQuoteRules(ruleState);
+    setRuleDraftText(JSON.stringify(ruleState.draft_rules, null, 2));
+  }
+
+  function setSavedQuoteRuleDraft(draftRules: Record<string, unknown>, basedOnVersion: string) {
+    setQuoteRules((current) => current ? {
+      ...current,
+      draft_rules: draftRules,
+      draft_based_on_version: basedOnVersion,
+    } : current);
+    setRuleDraftText(JSON.stringify(draftRules, null, 2));
   }
 
   async function submitLogin(event: FormEvent<HTMLFormElement>) {
@@ -147,7 +164,9 @@ function App() {
     setMessage("");
     try {
       await send<void>(`/admin/subjects/${subjectId}`, "DELETE", token);
-      await loadDashboard(token);
+      setSubjects((current) => current.filter((subject) => subject.subject_id !== subjectId));
+      setProjects((current) => current.filter((project) => project.subject_id !== subjectId));
+      setDiagnostics((current) => current.filter((item) => item.subject_id !== subjectId));
       setMessage("访问主体及其关联数据已按受控流程删除。");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "访问主体删除失败。");
@@ -167,7 +186,8 @@ function App() {
     setMessage("");
     try {
       await send<void>(`/admin/projects/${projectId}`, "DELETE", token);
-      await loadDashboard(token);
+      setProjects((current) => current.filter((project) => project.project_id !== projectId));
+      setDiagnostics((current) => current.filter((item) => item.project_id !== projectId));
       setMessage("配置项目及其关联数据已按受控流程删除。");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "配置项目删除失败。");
@@ -184,7 +204,10 @@ function App() {
       const path = `/admin/subjects/${subjectId}/access-key${action === "rotate" ? "/rotate" : ""}`;
       const result = await send<AccessKeyIssued>(path, "POST", token);
       setOneTimeKey(result.access_key);
-      await loadDashboard(token);
+      setSubjects((current) => current.map((subject) => subject.subject_id === subjectId
+        ? { ...subject, access_key: { key_id: result.key_id, status: result.status } }
+        : subject,
+      ));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "密钥操作失败。");
     } finally {
@@ -196,8 +219,16 @@ function App() {
     if (!token) return;
     setBusy(true);
     try {
-      await send(`/admin/subjects/${subjectId}/access-key`, "PATCH", token, { status });
-      await loadDashboard(token);
+      const accessKey = await send<NonNullable<AdminSubject["access_key"]>>(
+        `/admin/subjects/${subjectId}/access-key`,
+        "PATCH",
+        token,
+        { status },
+      );
+      setSubjects((current) => current.map((subject) => subject.subject_id === subjectId
+        ? { ...subject, access_key: accessKey }
+        : subject,
+      ));
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "密钥状态更新失败。");
     } finally {
@@ -212,9 +243,12 @@ function App() {
     setRulePreview(null);
     try {
       const rules = JSON.parse(ruleDraftText) as Record<string, unknown>;
-      await send("/admin/quote-rules/draft", "PUT", token, { rules });
+      const saved = await send<{
+        draft_rules: Record<string, unknown>;
+        draft_based_on_version: string;
+      }>("/admin/quote-rules/draft", "PUT", token, { rules });
+      setSavedQuoteRuleDraft(saved.draft_rules, saved.draft_based_on_version);
       setRuleMessage("草稿已保存，尚未发布。");
-      await loadDashboard(token);
     } catch (error) {
       setRuleMessage(error instanceof Error ? error.message : "报价规则草稿无效。");
     } finally {
@@ -228,7 +262,11 @@ function App() {
     setRuleMessage("");
     try {
       const rules = JSON.parse(ruleDraftText) as Record<string, unknown>;
-      await send("/admin/quote-rules/draft", "PUT", token, { rules });
+      const saved = await send<{
+        draft_rules: Record<string, unknown>;
+        draft_based_on_version: string;
+      }>("/admin/quote-rules/draft", "PUT", token, { rules });
+      setSavedQuoteRuleDraft(saved.draft_rules, saved.draft_based_on_version);
       const preview = await send<QuoteRulePreview>(
         "/admin/quote-rules/preview",
         "POST",
@@ -237,7 +275,6 @@ function App() {
       );
       setRulePreview(preview);
       setRuleMessage("示例差异已计算，当前生效规则未改变。");
-      await loadDashboard(token);
     } catch (error) {
       setRuleMessage(error instanceof Error ? error.message : "无法预览报价规则。");
     } finally {
@@ -258,7 +295,7 @@ function App() {
       await send("/admin/quote-rules/publish", "POST", token, {});
       setRulePreview(null);
       setRuleMessage("已发布新的不可变规则版本。历史报价保持原版本。");
-      await loadDashboard(token);
+      await refreshQuoteRules(token);
     } catch (error) {
       setRuleMessage(error instanceof Error ? error.message : "规则发布失败。");
     } finally {
@@ -274,7 +311,7 @@ function App() {
       await send(`/admin/quote-rules/versions/${version}/rollback`, "POST", token, {});
       setRulePreview(null);
       setRuleMessage(`已将 ${version} 的规则内容作为新版本发布。`);
-      await loadDashboard(token);
+      await refreshQuoteRules(token);
     } catch (error) {
       setRuleMessage(error instanceof Error ? error.message : "报价规则回退失败。");
     } finally {

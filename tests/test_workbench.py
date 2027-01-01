@@ -109,6 +109,30 @@ def test_workbench_starts_creates_switches_and_reopens_projects(tmp_path):
     }
 
 
+def test_creating_and_selecting_a_project_fetches_changes_once_per_refresh(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'change-refresh.db'}", trial_mode=True)
+    credentials = MemoryCredentialStore()
+
+    with TestClient(app) as transport:
+        api = BgsaApiClient("http://testserver", transport)
+        workspace = ProjectWorkspace(api, credentials)
+        workspace.open("Milo")
+        original_list_changes = api.list_changes
+        requested_projects = []
+
+        def record_change_request(project_id):
+            requested_projects.append(project_id)
+            return original_list_changes(project_id)
+
+        api.list_changes = record_change_request
+        project = workspace.create_project("Change tracking", "")
+        assert requested_projects == [project["project_id"]]
+
+        workspace.select_project(project["project_id"])
+
+    assert requested_projects == [project["project_id"], project["project_id"]]
+
+
 def test_native_window_creates_switches_and_reopens_saved_projects(tmp_path):
     application = QApplication.instance() or QApplication([])
     app = create_app(

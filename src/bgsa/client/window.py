@@ -961,7 +961,7 @@ class WorkbenchWindow(QMainWindow):
         return True
 
     def _refresh_changes(self) -> None:
-        records = self.workspace.list_changes()
+        records = self.workspace.list_changes(use_cache=True)
         self.changes_table.setRowCount(len(records))
         for row, record in enumerate(records):
             fields = "; ".join(

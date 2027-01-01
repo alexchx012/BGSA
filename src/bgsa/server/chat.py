@@ -404,7 +404,7 @@ class ChatTurn:
         return self.failure("unverified_model_claim")
 
     def record(self, name: str, result: dict, committed: bool, number: int,
-               attempt: int, elapsed_ms: int) -> None:
+               attempt: int, elapsed_ms: int) -> str | None:
         error = _normalise_tool_error(result.get("error"))
         result["error"] = error
         previous_version = self.version
@@ -429,6 +429,7 @@ class ChatTurn:
         elif not error and name == "read_configuration":
             self.configuration = result
         self.steps.append(step)
+        return error
 
 
 def run_chat_turn(
@@ -482,8 +483,7 @@ def run_chat_turn(
         except Exception:
             result, committed = {"error": "tool_operation_failed"}, False
         elapsed_ms = int((perf_counter() - started) * 1000)
-        turn.record(name, result, committed, completed + 1, attempts, elapsed_ms)
-        error = _normalise_tool_error(result.get("error"))
+        error = turn.record(name, result, committed, completed + 1, attempts, elapsed_ms)
         if "pending" in result:
             return turn.question(result["type"], result["fields"], result["pending"])
         if error:
