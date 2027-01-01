@@ -717,6 +717,7 @@ def create_app(
             created_at=utc_now(),
         )
         session.add(subject)
+        session.flush()
         session.add(
             CustomerSession(
                 id=str(uuid4()),
@@ -859,6 +860,7 @@ def create_app(
             )
         response = project_view(project)
         session.add(project)
+        session.flush()
         session.add(
             OperationReceipt(
                 id=str(uuid4()),
