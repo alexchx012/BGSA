@@ -9,7 +9,7 @@ CONFIG_PATH = Path(os.environ["BGSA_BUILD_CONFIG"]).resolve()
 VERSION = os.environ["BGSA_CLIENT_VERSION"]
 OUTPUT_NAME = f"BGSA-Workbench-v{VERSION}"
 
-fluent_datas, fluent_binaries, fluent_hiddenimports = collect_all("qfluentwidgets")
+fluent_datas, fluent_binaries, fluent_hiddenimports = collect_all("fluentqt")
 fluent_datas.append((str(CONFIG_PATH), "."))
 
 analysis = Analysis(
