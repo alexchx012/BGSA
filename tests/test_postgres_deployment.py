@@ -210,6 +210,8 @@ def test_postgres_authorized_project_and_quote_rule_history_flow():
         assert old_history["history"][0]["quote_id"] == first_quote.json()["quote_id"]
         assert second_quote.status_code == 201
         assert first_quote.json()["rule_version"] != second_quote.json()["rule_version"]
+        assert second_quote.json()["total_fen"] == second_preview.json()["total_fen"]
+        assert second_quote.json()["total_fen"] > first_quote.json()["total_fen"]
         assert history[0]["total_fen"] == second_quote.json()["total_fen"]
         assert len(history) == 2
         assert {item["quote_id"] for item in history} == {
