@@ -85,8 +85,19 @@ class ProjectWorkspace:
         self._save_local_state()
 
     def authorize_with_key(self, access_key: str) -> None:
+        """Exchange a customer access key for a subject session and switch active workspace state."""
+        self._start_and_switch_session(access_key=access_key)
+
+    def switch_to_nickname(self, nickname: str) -> None:
+        """Create a new trial subject session with the given display nickname and switch to it."""
+        self._start_and_switch_session(nickname=nickname)
+
+    def _start_and_switch_session(
+        self, nickname: str | None = None, access_key: str | None = None
+    ) -> None:
+        """Start a server session, verify compatibility, and replace in-memory workspace state."""
         old_token = self.api.access_token
-        self.api.start_session(access_key=access_key)
+        self.api.start_session(nickname=nickname, access_key=access_key)
         try:
             new_subject = self.api.get_subject()
             self.api.check_compatibility(CLIENT_API_VERSION)

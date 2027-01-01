@@ -20,8 +20,6 @@ from fluentqt import (
     Card,
     CheckBox,
     ComboBox,
-    DropDownButton,
-    FluentMenu,
     LineEdit,
     ProgressBar,
     ScrollView,
@@ -202,9 +200,7 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert isinstance(window.project_selector, ComboBox)
     assert isinstance(window.create_button, Button)
     assert isinstance(window.project_info_button, ToggleButton)
-    assert isinstance(window.subject_menu_button, DropDownButton)
-    assert isinstance(window.subject_menu, FluentMenu)
-    assert window.subject_menu_button.menu() is window.subject_menu
+    assert isinstance(window.subject_button, Button)
     assert isinstance(window.quote_banner, Card)
     assert isinstance(window.completeness_bar, ProgressBar)
     assert isinstance(window.chat_privacy_acknowledgement, CheckBox)
@@ -260,11 +256,11 @@ def test_top_bar_spacing_and_conditional_pending_button_visibility(monkeypatch):
     assert layout.spacing() >= 10
     assert window.top_bar.minimumHeight() >= 58
     assert window.pending_operation_button.isHidden() is True
-    assert window.subject_menu_button.text() == "Milo"
+    assert window.subject_button.text() == "Milo"
 
     workspace.subject = {"subject_id": "sub-1", "nickname": None}
     window._update_connection_chrome()
-    assert window.subject_menu_button.text() == "访问主体"
+    assert window.subject_button.text() == "访问主体"
 
     workspace.local_state["pending_operations"] = [
         {"operation_id": "op-1", "step_id": "step-1", "kind": "save_project"}
@@ -537,52 +533,61 @@ def test_component_category_draft_persists_and_restores_non_zero_category():
     app.processEvents()
 
 
-def test_subject_menu_actions_preserve_access_key_and_switch_subject_behaviors(monkeypatch):
-    """Verify subject menu exposes access key and switch subject actions with distinct behaviors."""
-    app, window, _workspace, _api = _build_window()
-    events: list[str] = []
+def test_subject_button_opens_unified_dialog_supporting_access_key_and_trial_switch(monkeypatch):
+    """Verify top-right subject button opens unified SubjectDialog supporting key and nickname switch."""
+    app, window, workspace, _api = _build_window()
+    workspace.subject = {
+        "subject_id": "sub-1",
+        "nickname": "Milo",
+        "projects_created": 1,
+        "project_limit": 3,
+    }
+    seen_calls: list[tuple[str, str, str]] = []
+    dialog_payload = {
+        "accepted": True,
+        "mode": "access_key",
+        "value": "secret-key-123",
+        "draft_decision": "save",
+    }
 
-    class FakeMessageBox:
-        ButtonRole = SimpleNamespace(AcceptRole=1, DestructiveRole=2, RejectRole=3)
+    class FakeSubjectDialog:
+        ResultPrimary = 1
 
-        def __init__(self, _parent):
-            self.buttons = []
-            events.append("switch_dialog")
-
-        def setWindowTitle(self, _title):
-            pass
-
-        def setText(self, _text):
-            pass
-
-        def addButton(self, label, _role):
-            btn = SimpleNamespace(label=label)
-            self.buttons.append(btn)
-            return btn
+        def __init__(self, subject, has_current_project, parent=None):
+            self.subject = subject
+            self.has_current_project = has_current_project
+            self.parent = parent
 
         def exec(self):
-            self.selected = next(b for b in self.buttons if b.label == "取消")
+            return 1 if dialog_payload["accepted"] else 0
 
-        def clickedButton(self):
-            return self.selected
+        def submission(self):
+            return (
+                dialog_payload["mode"],
+                dialog_payload["value"],
+                dialog_payload["draft_decision"],
+            )
 
-    def fake_get_text(*_args):
-        events.append("key_prompt")
-        return ("", False)
+    monkeypatch.setattr(window_module, "SubjectDialog", FakeSubjectDialog)
+    monkeypatch.setattr(
+        workspace,
+        "authorize_with_key",
+        lambda key: seen_calls.append(("access_key", key, "")),
+    )
+    monkeypatch.setattr(
+        workspace,
+        "switch_to_nickname",
+        lambda nickname: seen_calls.append(("trial", nickname, "")),
+    )
+    monkeypatch.setattr(window, "_refresh_projects", lambda: None)
 
-    monkeypatch.setattr(window_module, "QMessageBox", FakeMessageBox)
-    monkeypatch.setattr(window_module.QInputDialog, "getText", fake_get_text)
+    window.subject_button.click()
+    assert seen_calls == [("access_key", "secret-key-123", "")]
 
-    assert window.subject_menu_button.menu() is window.subject_menu
-    action_texts = [action.text() for action in window.subject_menu.actions()]
-    assert "输入访问密钥" in action_texts
-    assert "切换访问主体" in action_texts
-    window.access_key_action.trigger()
-    assert events == ["key_prompt"]
-
-    events.clear()
-    window.switch_subject_action.trigger()
-    assert events == ["switch_dialog"]
+    seen_calls.clear()
+    dialog_payload.update({"mode": "trial", "value": "新体验客户", "draft_decision": "discard"})
+    window.subject_button.click()
+    assert seen_calls == [("trial", "新体验客户", "")]
 
     window.close()
     app.processEvents()

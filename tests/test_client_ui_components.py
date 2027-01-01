@@ -21,6 +21,7 @@ from bgsa.client.widgets import (
     QuoteOptionCardsRowWidget,
     SPECIFICATION_LABELS,
     StructuredSpecEditor,
+    SubjectDialog,
     compute_bom_completeness,
     format_chat_transcript_html,
     format_money_fen,
@@ -581,4 +582,40 @@ def test_quote_option_card_builds_structured_rationale_shows_overflow_and_avoids
     premium_card.close()
     same_price_changed_card.close()
     standard_card.close()
+    app.processEvents()
+
+
+def test_subject_dialog_shows_subject_quota_switches_modes_and_toggles_draft_options():
+    """Verify SubjectDialog renders subject summary, switches key/trial tabs, and toggles draft controls."""
+    app = _ensure_app()
+    subject = {
+        "subject_id": "sub-abc",
+        "nickname": "Milo",
+        "projects_created": 1,
+        "project_limit": 3,
+    }
+    dialog = SubjectDialog(subject, has_current_project=True)
+
+    assert "Milo" in dialog.subject_name_label.text()
+    assert "sub-abc" in dialog.subject_id_label.text()
+    assert "已创建 1 / 额度 3" in dialog.quota_label.text()
+    assert dialog.draft_card.isHidden() is False
+    assert dialog.keep_draft_radio.isChecked() is True
+
+    dialog.access_key_input.setText("  key-xyz  ")
+    assert dialog.submission() == ("access_key", "key-xyz", "save")
+
+    dialog.discard_draft_radio.setChecked(True)
+    dialog.mode_selector.setSelectedIndex(1)
+    dialog.nickname_input.setText("  新客户  ")
+    assert dialog.mode_stack.currentIndex() == 1
+    assert dialog.submission() == ("trial", "新客户", "discard")
+
+    dialog.close()
+    dialog.deleteLater()
+
+    no_project_dialog = SubjectDialog(subject, has_current_project=False)
+    assert no_project_dialog.draft_card.isHidden() is True
+    no_project_dialog.close()
+    no_project_dialog.deleteLater()
     app.processEvents()

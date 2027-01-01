@@ -149,12 +149,20 @@ def test_window_requires_a_draft_decision_before_switching_subject(
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class SwitchDialog(MessageBoxStub):
-        def selected_button(self):
-            return next(button for button in self.buttons if button.label == decision)
+    class FakeSubjectDialog:
+        ResultPrimary = 1
 
-    monkeypatch.setattr(window_module, "QMessageBox", SwitchDialog)
-    monkeypatch.setattr(window_module.QInputDialog, "getText", lambda *_args: ("valid-key", True))
+        def __init__(self, _subject, _has_current_project, _parent=None):
+            pass
+
+        def exec(self):
+            return 0 if decision == "取消" else 1
+
+        def submission(self):
+            draft_mode = "discard" if decision == "丢弃草稿" else "save"
+            return ("access_key", "valid-key", draft_mode)
+
+    monkeypatch.setattr(window_module, "SubjectDialog", FakeSubjectDialog)
     with TestClient(app) as transport:
         workspace = ProjectWorkspace(
             BgsaApiClient("http://testserver", transport), credentials, local_state
@@ -194,14 +202,19 @@ def test_failed_subject_switch_does_not_discard_a_draft(tmp_path, monkeypatch):
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class DiscardDialog(MessageBoxStub):
-        def selected_button(self):
-            return next(button for button in self.buttons if button.label == "丢弃草稿")
+    class FakeDiscardSubjectDialog:
+        ResultPrimary = 1
 
-    monkeypatch.setattr(window_module, "QMessageBox", DiscardDialog)
-    monkeypatch.setattr(
-        window_module.QInputDialog, "getText", lambda *_args: ("invalid-key", True)
-    )
+        def __init__(self, _subject, _has_current_project, _parent=None):
+            pass
+
+        def exec(self):
+            return 1
+
+        def submission(self):
+            return ("access_key", "invalid-key", "discard")
+
+    monkeypatch.setattr(window_module, "SubjectDialog", FakeDiscardSubjectDialog)
     with TestClient(app) as transport:
         workspace = ProjectWorkspace(
             BgsaApiClient("http://testserver", transport), credentials, local_state
@@ -215,6 +228,46 @@ def test_failed_subject_switch_does_not_discard_a_draft(tmp_path, monkeypatch):
 
         assert workspace.subject["subject_id"] == local_state.active_subject_id()
         assert workspace.draft_for(project["project_id"])["brief"] == "Unsubmitted brief"
+        window.close()
+
+
+def test_switch_to_trial_nickname_creates_new_subject_and_clears_old_draft_if_discarded(
+    tmp_path, monkeypatch
+):
+    application = QApplication.instance() or QApplication([])
+    app = create_app(f"sqlite:///{tmp_path / 'trial-switch.db'}", trial_mode=True)
+    credentials = MemoryCredentialStore()
+    local_state = InMemoryLocalStateStore()
+
+    class FakeTrialSwitchDialog:
+        ResultPrimary = 1
+
+        def __init__(self, _subject, _has_current_project, _parent=None):
+            pass
+
+        def exec(self):
+            return 1
+
+        def submission(self):
+            return ("trial", "新试用访客", "discard")
+
+    monkeypatch.setattr(window_module, "SubjectDialog", FakeTrialSwitchDialog)
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), credentials, local_state
+        )
+        workspace.open("Milo")
+        project = workspace.create_project("Clockwork Islands", "Saved on server")
+        previous_subject_id = workspace.subject["subject_id"]
+        window = WorkbenchWindow(workspace)
+        window.brief_input.setPlainText("Unsubmitted brief")
+
+        window._switch_subject()
+
+        assert workspace.subject["subject_id"] != previous_subject_id
+        assert workspace.subject["nickname"] == "新试用访客"
+        assert workspace.current_project is None
+        assert local_state.load_subject(previous_subject_id).get("drafts", {}) == {}
         window.close()
 
 

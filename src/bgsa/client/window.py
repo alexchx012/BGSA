@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QInputDialog,
     QLabel,
-    QLineEdit,
     QMessageBox,
     QSplitter,
     QStatusBar,
@@ -27,8 +26,6 @@ from fluentqt import (
     Card,
     CheckBox,
     ComboBox,
-    DropDownButton,
-    FluentMenu,
     Icons,
     LineEdit,
     ProgressBar,
@@ -46,6 +43,7 @@ from bgsa.client.widgets import (
     QuoteOptionCardsRowWidget,
     SPECIFICATION_LABELS,
     StructuredSpecEditor,
+    SubjectDialog,
     compute_bom_completeness,
     format_chat_transcript_html,
     format_money_fen,
@@ -181,17 +179,13 @@ class WorkbenchWindow(Window):
         self.pending_operation_button.clicked.connect(self._recover_pending_operation)
         layout.addWidget(self.pending_operation_button)
 
-        self.subject_menu = FluentMenu("", self)
-        self.access_key_action = self.subject_menu.addAction("输入访问密钥")
-        self.access_key_action.triggered.connect(lambda: self._authorize_with_key())
-        self.switch_subject_action = self.subject_menu.addAction("切换访问主体")
-        self.switch_subject_action.triggered.connect(self._switch_subject)
-
-        self.subject_menu_button = DropDownButton("访问主体", self.top_bar)
-        self.subject_menu_button.setIconGlyph(Icons.People)
-        self.subject_menu_button.setMaximumWidth(180)
-        self.subject_menu_button.setMenu(self.subject_menu)
-        layout.addWidget(self.subject_menu_button)
+        self.subject_button = self._make_button(
+            "访问主体", self.top_bar, icon_glyph=Icons.People
+        )
+        self.subject_button.setMaximumWidth(180)
+        self.subject_button.setToolTip("查看当前访问主体、项目额度或切换主体")
+        self.subject_button.clicked.connect(self._switch_subject)
+        layout.addWidget(self.subject_button)
 
         for control in (
             self.project_selector,
@@ -199,7 +193,7 @@ class WorkbenchWindow(Window):
             self.project_info_button,
             self.toolbar_undo_button,
             self.pending_operation_button,
-            self.subject_menu_button,
+            self.subject_button,
         ):
             control.setFixedHeight(control_height)
         return self.top_bar
@@ -974,7 +968,7 @@ class WorkbenchWindow(Window):
         self._show_quotes()
 
     def _update_connection_chrome(self) -> None:
-        """Refresh alert bar, connection badge, pending-operation button, and subject menu label."""
+        """Refresh alert bar, connection badge, pending-operation button, and subject button label."""
         pending_count = len(self.workspace.pending_operations)
         self.pending_operation_button.setText(
             f"待确认 ({pending_count})" if pending_count else "待确认"
@@ -986,7 +980,7 @@ class WorkbenchWindow(Window):
             else None
         )
         subject_nickname = raw_nickname.strip() if isinstance(raw_nickname, str) else ""
-        self.subject_menu_button.setText(subject_nickname or "访问主体")
+        self.subject_button.setText(subject_nickname or "访问主体")
 
         if self.workspace.write_block_reason == "client_api_incompatible":
             self.connection_status_label.setText(
@@ -1891,55 +1885,47 @@ class WorkbenchWindow(Window):
             raise ValueError("数量必须为正整数")
         return number
 
-    def _authorize_with_key(self, draft_decision: str | None = None) -> None:
-        """Prompt for a customer access key, exchange it for a session, and reload projects."""
-        access_key, accepted = QInputDialog.getText(
-            self,
-            "使用客户访问密钥",
-            "输入管理员发放的密钥。密钥只用于兑换访问会话，不会保存在本机。",
-            QLineEdit.EchoMode.Password,
+    def _switch_subject(self) -> None:
+        """Open the unified Fluent-Qt subject dialog and apply the chosen switch and draft action."""
+        has_current_project = (
+            self.workspace.subject is not None and self.workspace.current_project is not None
         )
-        if not accepted or not access_key.strip():
+        dialog = SubjectDialog(self.workspace.subject, has_current_project, self)
+        if dialog.exec() != getattr(SubjectDialog, "ResultPrimary", 1):
             return
+        mode, value, draft_decision = dialog.submission()
+        if not value:
+            self.statusBar().showMessage(
+                "请输入客户访问密钥" if mode == "access_key" else "请输入试用主体昵称"
+            )
+            return
+
+        if has_current_project and draft_decision == "save":
+            self._save_local_draft()
+
         previous_subject_id = (
             self.workspace.subject["subject_id"] if self.workspace.subject else None
         )
         try:
-            self.workspace.authorize_with_key(access_key.strip())
+            if mode == "trial":
+                self.workspace.switch_to_nickname(value)
+                success_message = f"已切换到新的试用访问主体「{value}」"
+            else:
+                self.workspace.authorize_with_key(value)
+                success_message = "客户访问密钥已兑换，访问会话已安全保存"
         except ApiError as error:
             self.statusBar().showMessage(_error_message(error))
             return
+
         if draft_decision == "discard" and previous_subject_id is not None:
             previous_state = self.workspace.local_state_store.load_subject(previous_subject_id)
             previous_state["drafts"] = {}
             self.workspace.local_state_store.save_subject(previous_subject_id, previous_state)
-            if self.workspace.subject["subject_id"] == previous_subject_id:
+            if self.workspace.subject and self.workspace.subject["subject_id"] == previous_subject_id:
                 self.workspace.local_state["drafts"] = {}
+
         self._refresh_projects()
-        self.statusBar().showMessage("客户访问密钥已兑换，访问会话已安全保存")
-
-    def _switch_subject(self) -> None:
-        """Confirm local draft handling before switching to another access subject."""
-        decision = "save"
-        if self.workspace.subject is not None and self.workspace.current_project is not None:
-            dialog = QMessageBox(self)
-            dialog.setWindowTitle("切换访问主体")
-            dialog.setText("切换后会清除当前界面和内存中的项目数据。如何处理本机草稿？")
-            save_button = dialog.addButton("保留加密草稿", QMessageBox.ButtonRole.AcceptRole)
-            discard_button = dialog.addButton(
-                "丢弃草稿", QMessageBox.ButtonRole.DestructiveRole
-            )
-            cancel_button = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
-            dialog.exec()
-            selected = dialog.clickedButton()
-            if selected == cancel_button:
-                return
-            if selected == save_button:
-                self._save_local_draft()
-            elif selected == discard_button:
-                decision = "discard"
-
-        self._authorize_with_key(decision)
+        self.statusBar().showMessage(success_message)
 
     def _save_local_draft(self) -> None:
         """Persist current unsaved form inputs into the subject-scoped encrypted local draft store."""
