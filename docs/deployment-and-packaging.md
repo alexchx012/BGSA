@@ -7,7 +7,7 @@
 ### 1.1 前置环境
 
 - **操作系统**：Windows 10 1809+ 或 Windows 11 x64（运行桌面工作台）；服务端与管理台亦可在 Linux x64 运行。
-- **Python 工具链**：CPython 3.13 与 `uv`。项目锁定 `PySide6==6.12.1` 与 `PySide6-Fluent-Widgets==1.11.3`，请勿在同一虚拟环境安装 PyQt、PySide2 或 PyQt6 的 Fluent Widgets 包（它们共用 `qfluentwidgets` 导入名）。
+- **Python 工具链**：CPython 3.13 与 `uv`。项目锁定 `PySide6==6.9.3` 与 `FluentQt==1.14.3`（[`calvinhxx/Fluent-Qt`](https://github.com/calvinhxx/Fluent-Qt)，导入名 `fluentqt`）。
 - **Node.js 工具链**：Node.js 22+ 与 npm（仅用于本地调试或构建 `admin-web`）。
 
 ### 1.2 启动服务端（FastAPI）
@@ -104,7 +104,7 @@ Remove-Item Env:BGSA_SERVICE_URL
 
 - 构建脚本读取 `pyproject.toml` 中的版本号，输出 `dist/BGSA-Workbench-v<版本>-windows-x64.zip` 与对应的 one-folder 目录。
 - 脚本自动校验运行环境（Windows x64 + CPython 3.13）、`BGSA.exe`、`bgsa-service-config.json`、Shiboken6 原生扩展、Qt Windows 平台插件（`qwindows.dll`）及禁止出现的敏感文件（`.env`、`bgsa.db`、`credentials.json`、私钥文件），并执行 `BGSA.exe --smoke-test` 验证 Qt/Fluent-Qt 启动。发布包不含安装程序与自动更新器。
-- 当前打包与 Qt/Fluent-Qt 烟测在 CPython 3.13 的 Windows 11 x64 环境完成实测；Windows 10 尚未开展独立实机启动验证。依据 [Qt for Python Windows 支持矩阵](https://doc.qt.io/qtforpython-6/overviews/qtdoc-windows.html) 与 [PyInstaller 平台说明](https://github.com/pyinstaller/pyinstaller/blob/develop/README.rst)，Qt 6.12 支持 Windows 10 1809+ 与 Windows 11 x64，运行环境同时需要 Microsoft Visual C++ 运行时。
+- 当前打包与 Qt/Fluent-Qt 烟测在 CPython 3.13 的 Windows 11 x64 环境完成实测；Windows 10 尚未开展独立实机启动验证。依据 [Qt for Python Windows 支持矩阵](https://doc.qt.io/qtforpython-6/overviews/qtdoc-windows.html) 与 [PyInstaller 平台说明](https://github.com/pyinstaller/pyinstaller/blob/develop/README.rst)，Qt 6.9 支持 Windows 10 1809+ 与 Windows 11 x64，运行环境同时需要 Microsoft Visual C++ 运行时。
 
 ---
 

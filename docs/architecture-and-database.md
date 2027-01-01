@@ -9,7 +9,7 @@ BGSA 采用“原生桌面工作台 + 服务端单一业务权威 + 网页管理
 ```text
 +----------------------------------+        +----------------------------------+
 |     Windows 原生客户端工作台       |        |        Web 管理员控制台         |
-|  PySide6 + PySide6-Fluent-Widgets|        |     React 18 + TypeScript + Vite |
+|  PySide6 + Fluent-Qt (FluentQt)  |        |     React 18 + TypeScript + Vite |
 |  - 双核对照布局（AI 对话 / 账本）  |        |  - 授权与额度 / 试用模式开关      |
 |  - 本地 DPAPI 加密会话与草稿      |        |  - 脱敏项目概要 / 7 天 AI 诊断    |
 |  - 乐观版本冲突与待确认操作恢复    |        |  - 报价规则草稿 / 预览 / 发布回退  |

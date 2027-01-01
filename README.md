@@ -15,7 +15,7 @@ BGSA（Board Game Spec Assistant）是一款面向桌游制造询价场景的 AI
 ## 技术栈概览
 
 - **服务端**：Python 3.13、FastAPI、SQLAlchemy 2.0、Pydantic v2、LangChain（`langchain-openai` + DeepSeek 官方接口）、PostgreSQL 16（云端）/ SQLite（本地开发与测试）
-- **桌面工作台**：PySide6 6.12.1 + PySide6-Fluent-Widgets 1.11.3
+- **桌面工作台**：PySide6 6.9.3 + Fluent-Qt (`FluentQt` 1.14.3)
 - **管理控制台**：React + TypeScript + Vite（构建后由 FastAPI 静态托管）
 - **云端部署**：单机 Docker Compose（PostgreSQL 16 + FastAPI + Caddy 2.10 自动 HTTPS）
 

@@ -110,7 +110,7 @@ uv run python -m compileall src scripts
 
 1. **真实模型独立盲测边界**：冻结模型后的首次独立盲测（`HOLDOUT-00`）结果为 5/6（83.3%），唯一失败项 DS02 已在代码层通过前置拦截修复并在全量暴露集回归（`FINAL-REGRESSION-00`）中取得 10/10，但尚未构建全新的未暴露外部盲测题集进行二次独立统计；此外，在引入结构化响应协议（#41）及 DS11 推断确认场景后，尚未在当前代码基线上执行新一轮全量线上 DeepSeek 实测。
 2. **模拟报价与币种范围**：当前报价引擎采用可解释、可版本化维护的模拟计价模型，默认以人民币（`CNY`）按整数分计价，不接入真实工厂 ERP/MRP 或实时供应链询价；客户提供单价目前也仅支持 `CNY`。
-3. **Windows 10 实机验收边界**：Windows 客户端已在 Windows 11 x64（CPython 3.13）完成打包校验与 Qt/Fluent-Qt 烟测，Windows 10 1809+ 兼容范围依据 Qt 6.12 与 PyInstaller 官方矩阵推导，尚未在 Windows 10 实机独立验证。
+3. **Windows 10 实机验收边界**：Windows 客户端已在 Windows 11 x64（CPython 3.13）完成打包校验与 Qt/Fluent-Qt 烟测，Windows 10 1809+ 兼容范围依据 Qt 6.9 与 PyInstaller 官方矩阵推导，尚未在 Windows 10 实机独立验证。
 4. **短期测试部署取舍**：当前单机 Docker Compose 方案面向短期技术测试环境，默认不配置自动化异地备份、高可用集群、客户端自动更新或 Windows 安装程序（详见 [ADR 0001](adr/0001-short-lived-production-deployment.md)）。
 5. **非核心开发告警**：Python 测试运行中存在 5 条来自 FastAPI/Starlette 上游的 `HTTP_422_UNPROCESSABLE_ENTITY` 常量弃用提示（不影响接口状态码与功能行为）。
 
