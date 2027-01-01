@@ -1,6 +1,6 @@
 from datetime import datetime
 import html
-from typing import Any
+from typing import Any, NamedTuple
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent
@@ -42,6 +42,16 @@ CATEGORY_SPEC_FIELDS: dict[str, tuple[str, ...]] = {
     "other": ("description",),
 }
 
+CATEGORY_BLOCKING_FIELDS: dict[str, tuple[str, ...]] = {
+    "card": ("size", "material"),
+    "die": ("face_count", "size", "material"),
+    "wooden_piece": ("shape", "size"),
+    "game_board": ("size", "thickness", "fold_type"),
+    "box": ("size", "box_type", "material"),
+    "rulebook": ("size", "page_count", "binding"),
+    "other": (),
+}
+
 INTEGER_SPEC_FIELDS: frozenset[str] = frozenset({"face_count", "page_count"})
 
 SPEC_PLACEHOLDERS: dict[str, str] = {
@@ -60,35 +70,46 @@ SPEC_PLACEHOLDERS: dict[str, str] = {
 }
 
 
+class BomCompleteness(NamedTuple):
+    """Structured BOM completeness result with percentage, confirmed count, and missing count."""
+
+    percent: int
+    confirmed_count: int
+    missing_count: int
+
+
 def compute_bom_completeness(
     bom: dict[str, Any] | None, quote_state: dict[str, Any] | None
-) -> tuple[int, int, int]:
-    """Compute (percent, confirmed_count, missing_blocking_count) from BOM items and quote blockers."""
+) -> BomCompleteness:
+    """Compute blocking-field completeness from BOM items and server quote blockers."""
     items = (bom or {}).get("items") or []
     blockers = (quote_state or {}).get("blocking_fields") or []
     missing_count = len(blockers)
     if not items:
-        return (0, 0, missing_count)
+        return BomCompleteness(0, 0, missing_count)
 
     confirmed_count = 0
     for item in items:
         if item.get("excluded_from_quote"):
             confirmed_count += 1
             continue
-        if item.get("category") == "other" and item.get("customer_unit_price"):
-            confirmed_count += 1
+        category = str(item.get("category", ""))
+        if category == "other":
+            if item.get("customer_unit_price"):
+                confirmed_count += 1
+            continue
         specifications = item.get("specifications") or {}
-        for value in specifications.values():
-            if _has_spec_value(value):
+        for field in CATEGORY_BLOCKING_FIELDS.get(category, ()):
+            if _has_spec_value(specifications.get(field)):
                 confirmed_count += 1
 
+    if missing_count == 0:
+        return BomCompleteness(100, confirmed_count, 0)
     total = confirmed_count + missing_count
     if total == 0:
-        return (0, 0, 0)
-    if missing_count == 0:
-        return (100, confirmed_count, 0)
+        return BomCompleteness(0, 0, 0)
     percent = min(99, round(confirmed_count * 100 / total))
-    return (percent, confirmed_count, missing_count)
+    return BomCompleteness(percent, confirmed_count, missing_count)
 
 
 def format_specifications_summary(
@@ -126,6 +147,30 @@ def format_timestamp_short(raw: str | None) -> str:
     return parsed.strftime("%Y-%m-%d %H:%M")
 
 
+def _format_tool_steps_summary(tool_steps: list[dict[str, Any]]) -> str:
+    """Format committed, completed, and failed chat tool steps into a compact summary line."""
+    committed_names: list[str] = []
+    completed_names: list[str] = []
+    failed_names: list[str] = []
+    for step in tool_steps:
+        tool_name = str(step.get("tool") or step.get("tool_name") or "unknown").strip() or "unknown"
+        status = step.get("status")
+        if status == "failed":
+            failed_names.append(tool_name)
+        elif status == "committed":
+            committed_names.append(tool_name)
+        else:
+            completed_names.append(tool_name)
+    parts: list[str] = []
+    if committed_names:
+        parts.append(f"已提交 {len(committed_names)} 项（{', '.join(committed_names)}）")
+    if completed_names:
+        parts.append(f"已完成 {len(completed_names)} 项（{', '.join(completed_names)}）")
+    if failed_names:
+        parts.append(f"失败 {len(failed_names)} 项（{', '.join(failed_names)}）")
+    return "工具执行：" + " · ".join(parts) if parts else ""
+
+
 def format_chat_transcript_html(messages: list[dict[str, Any]]) -> str:
     """Render user and AI messages as editorial press-proof HTML for QTextEdit."""
     if not messages:
@@ -136,6 +181,15 @@ def format_chat_transcript_html(messages: list[dict[str, Any]]) -> str:
         role = message.get("role", "assistant")
         content = str(message.get("content", ""))
         escaped = html.escape(content).replace("\r\n", "\n").replace("\n", "<br/>")
+        tool_steps = message.get("tool_steps")
+        tool_summary_html = ""
+        if isinstance(tool_steps, list) and tool_steps:
+            summary_text = _format_tool_steps_summary(tool_steps)
+            if summary_text:
+                tool_summary_html = (
+                    f'<div style="font-size:11px;color:{p["ink_muted"]};margin-top:4px;">'
+                    f'{html.escape(summary_text)}</div>'
+                )
         if role == "user":
             blocks.append(
                 f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:8px;">'
@@ -145,6 +199,7 @@ def format_chat_transcript_html(messages: list[dict[str, Any]]) -> str:
                 f'<div style="font-size:12px;font-weight:700;color:{p["ink_secondary"]};'
                 f'margin-bottom:4px;">你</div>'
                 f'<div style="font-size:13px;color:{p["ink"]};line-height:1.5;">{escaped}</div>'
+                f'{tool_summary_html}'
                 f'</td></tr></table>'
             )
         else:
@@ -155,6 +210,7 @@ def format_chat_transcript_html(messages: list[dict[str, Any]]) -> str:
                 f'<div style="font-size:12px;font-weight:700;color:{p["accent"]};'
                 f'margin-bottom:4px;">AI</div>'
                 f'<div style="font-size:13px;color:{p["ink"]};line-height:1.5;">{escaped}</div>'
+                f'{tool_summary_html}'
                 f'</td><td width="10%"></td></tr></table>'
             )
     return "<div style='margin:0;padding:0;'>" + "".join(blocks) + "</div>"
@@ -188,7 +244,7 @@ class ConstraintsStripWidget(QFrame):
         title = QLabel("硬性约束", self)
         title.setObjectName("FieldLabel")
         self.production_count_label = QLabel("生产套数：1 套", self)
-        self.production_count_label.setObjectName("VersionTag")
+        self.production_count_label.setObjectName("MetaTag")
         self.empty_label = QLabel("无锁定规格", self)
         self.empty_label.setObjectName("MutedLabel")
         header.addWidget(title)
@@ -252,14 +308,23 @@ class ConstraintsStripWidget(QFrame):
         self.chip_labels.clear()
 
 
-def _format_money_fen(amount_fen: int) -> str:
+def format_money_fen(amount_fen: int) -> str:
     """Format an integer CNY amount in fen into tabular yuan text."""
     sign = "-" if amount_fen < 0 else ""
     yuan, fen = divmod(abs(amount_fen), 100)
     return f"{sign}¥{yuan:,}.{fen:02d}"
 
 
-def _repolish(widget: QWidget) -> None:
+def format_price_delta_fen(difference_fen: int) -> str:
+    """Format a signed whole-batch price delta relative to the standard quote option."""
+    if difference_fen == 0:
+        return "基准"
+    if difference_fen > 0:
+        return f"+{format_money_fen(difference_fen)}"
+    return f"−{format_money_fen(abs(difference_fen))}"
+
+
+def repolish(widget: QWidget) -> None:
     """Re-evaluate dynamic QSS properties on a Qt widget."""
     style = widget.style()
     if style is not None:
@@ -268,16 +333,27 @@ def _repolish(widget: QWidget) -> None:
     widget.update()
 
 
-class TierCardWidget(QFrame):
-    """Single clickable tier comparison card displaying price, budget status, rationale, and spec diffs."""
+def _format_quote_option_summary(changes: list[dict[str, Any]], difference_fen: int) -> str:
+    """Generate a concise quote option summary directly from structured diff and delta fields."""
+    if not changes:
+        return "保持当前配置规格"
+    if difference_fen < 0:
+        return f"较标准型减少 {format_money_fen(abs(difference_fen))}"
+    if difference_fen > 0:
+        return f"较标准型增加 {format_money_fen(difference_fen)}"
+    return "与标准型总价相同"
+
+
+class QuoteOptionCardWidget(QFrame):
+    """Single clickable quote option card displaying price, budget status, summary, and spec diffs."""
 
     clicked = Signal(str)
 
     def __init__(self, option: dict[str, Any], parent: QWidget | None = None) -> None:
-        """Build a press-proof tier card from a server quote option payload."""
+        """Build a press-proof quote option card from a server quote option payload."""
         super().__init__(parent)
         self.level: str = str(option.get("level", ""))
-        self.setObjectName("TierCard")
+        self.setObjectName("QuoteOptionCard")
         self.setProperty("selected", "false")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.diff_labels: list[QLabel] = []
@@ -292,7 +368,7 @@ class TierCardWidget(QFrame):
         self.title_label = QLabel(str(option.get("label", self.level)), self)
         self.title_label.setObjectName("PanelTitle")
         self.budget_badge = QLabel(self)
-        self.budget_badge.setObjectName("ConnectionBadge")
+        self.budget_badge.setObjectName("StatusBadge")
         if option.get("budget_conflict"):
             self.budget_badge.setText(str(option.get("budget_message") or "超出预算"))
             self.budget_badge.setProperty("state", "danger")
@@ -302,37 +378,28 @@ class TierCardWidget(QFrame):
         else:
             self.budget_badge.setText("未设预算")
             self.budget_badge.setProperty("state", "ok")
-        _repolish(self.budget_badge)
+        repolish(self.budget_badge)
         header.addWidget(self.title_label)
         header.addStretch(1)
         header.addWidget(self.budget_badge)
         layout.addLayout(header)
 
         per_set_fen = int(option.get("per_set_fen", 0))
-        self.price_hero_label = QLabel(f"{_format_money_fen(per_set_fen)} / 套", self)
+        self.price_hero_label = QLabel(f"{format_money_fen(per_set_fen)} / 套", self)
         self.price_hero_label.setObjectName("PriceHero")
         layout.addWidget(self.price_hero_label)
 
         total_fen = int(option.get("total_fen", 0))
         difference = int(option.get("difference_from_standard_fen", 0))
-        if difference == 0:
-            delta_text = "基准"
-        elif difference > 0:
-            delta_text = f"+{_format_money_fen(difference)}"
-        else:
-            delta_text = f"−{_format_money_fen(abs(difference))}"
+        delta_text = format_price_delta_fen(difference)
         self.batch_summary_label = QLabel(
-            f"整批 {_format_money_fen(total_fen)} · {delta_text}", self
+            f"整批 {format_money_fen(total_fen)} · {delta_text}", self
         )
         self.batch_summary_label.setObjectName("PriceSub")
         layout.addWidget(self.batch_summary_label)
 
         changes = list(option.get("changes") or [])
-        raw_reason = str(option.get("difference_reason", "")).strip()
-        if changes:
-            rationale_text = raw_reason.split("，原因是", 1)[0].strip()
-        else:
-            rationale_text = "保持当前配置规格"
+        rationale_text = _format_quote_option_summary(changes, difference)
 
         self.rationale_label = QLabel(rationale_text, self)
         self.rationale_label.setObjectName("MutedLabel")
@@ -361,46 +428,46 @@ class TierCardWidget(QFrame):
     def set_selected(self, selected: bool) -> None:
         """Toggle the card visual selection state and repolish its stylesheet."""
         self.setProperty("selected", "true" if selected else "false")
-        _repolish(self)
+        repolish(self)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Emit the tier level when the user clicks the card with the left mouse button."""
+        """Emit the quote option level when the user clicks the card with the left mouse button."""
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit(self.level)
         super().mousePressEvent(event)
 
 
-class TierCardsRowWidget(QWidget):
-    """Side-by-side container rendering economy, standard, and premium tier cards."""
+class QuoteOptionCardsRowWidget(QWidget):
+    """Side-by-side container rendering economy, standard, and premium quote option cards."""
 
-    tier_selected = Signal(str)
+    option_selected = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
-        """Initialize the horizontal tier card layout and selection state."""
+        """Initialize the horizontal quote option card layout and selection state."""
         super().__init__(parent)
-        self.cards: dict[str, TierCardWidget] = {}
+        self.cards: dict[str, QuoteOptionCardWidget] = {}
         self.selected_level: str | None = None
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(10)
 
     def set_options(self, options: list[dict[str, Any]]) -> None:
-        """Rebuild the tier cards from the provided preview options list."""
+        """Rebuild the quote option cards from the provided preview options list."""
         self.clear()
         for option in options:
-            card = TierCardWidget(option, self)
+            card = QuoteOptionCardWidget(option, self)
             card.clicked.connect(self._handle_card_clicked)
             self._layout.addWidget(card, 1)
             self.cards[card.level] = card
 
     def set_selected_level(self, level: str | None) -> None:
-        """Select the card matching the given tier level without emitting tier_selected."""
+        """Select the card matching the given option level without emitting option_selected."""
         self.selected_level = level if level in self.cards else None
         for card_level, card in self.cards.items():
             card.set_selected(card_level == self.selected_level)
 
     def clear(self) -> None:
-        """Remove all rendered tier cards and reset the selection state."""
+        """Remove all rendered quote option cards and reset the selection state."""
         for card in self.cards.values():
             self._layout.removeWidget(card)
             card.deleteLater()
@@ -410,7 +477,7 @@ class TierCardsRowWidget(QWidget):
     def _handle_card_clicked(self, level: str) -> None:
         """Update visual selection and notify listeners when a card is clicked."""
         self.set_selected_level(level)
-        self.tier_selected.emit(level)
+        self.option_selected.emit(level)
 
 
 class StructuredSpecEditor(QWidget):

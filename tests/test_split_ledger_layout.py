@@ -170,9 +170,17 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert window.alert_bar.isHidden() is True
     assert window.connection_badge.objectName() == "ConnectionBadge"
     assert window.connection_badge.property("state") == "ok"
+    assert window.rounds_tag.objectName() == "MetaTag"
     assert window.beta_badge.objectName() == "BetaBadge"
     assert window.beta_badge.text() == TEST_BUILD_LABEL
     assert window.service_url_label.text() == SERVICE_URL
+    assert window.toolbar_undo_button.text() == "撤销"
+    assert window.toolbar_undo_button.isEnabled() is False
+    assert WorkbenchWindow.category_key_to_label["card"] == "卡牌"
+    assert hasattr(window, "_build_workspace")
+    assert hasattr(window, "_build_project_drawer")
+    assert hasattr(window, "_build_chat_panel")
+    assert hasattr(window, "_refresh_ledger_views")
 
     window.close()
     app.processEvents()
@@ -258,8 +266,8 @@ def test_constraints_strip_syncs_live_with_option_constraints_table_and_formatte
     app.processEvents()
 
 
-def test_tier_cards_sync_bidirectionally_with_quote_options_table():
-    """Verify TierCardsRowWidget syncs on preview, click selection, table selection, conflict, and apply."""
+def test_quote_option_cards_sync_bidirectionally_with_quote_options_table():
+    """Verify QuoteOptionCardsRowWidget syncs on preview, click, table selection, summary, and apply."""
     app, window, workspace, api = _build_window()
     options_payload = {
         "project_version": 3,
@@ -324,26 +332,38 @@ def test_tier_cards_sync_bidirectionally_with_quote_options_table():
 
     api.apply_quote_option = fake_apply
 
+    size_row = next(
+        row
+        for row in range(window.option_constraints_table.rowCount())
+        if window.option_constraints_table.item(row, 2).data(Qt.ItemDataRole.UserRole) == "size"
+    )
+    window.option_constraints_table.item(size_row, 4).setCheckState(Qt.CheckState.Checked)
+
     window.option_budget_input.setText("3500.00")
     window.preview_options_button.click()
 
-    assert list(window.tier_cards.cards.keys()) == ["economy", "standard", "premium"]
+    assert list(window.quote_option_cards.cards.keys()) == ["economy", "standard", "premium"]
     assert window.quote_options_table.rowCount() == 3
-    assert window.tier_cards.selected_level == "economy"
+    assert window.quote_option_cards.selected_level == "economy"
     assert window.accept_budget_conflict_checkbox.isEnabled() is False
+    details_text = window.quote_option_details.toPlainText()
+    assert "应用前确认" in details_text
+    assert "¥3,200.00" in details_text
+    assert "¥32.00 / 套" in details_text
+    assert "已锁定 1 项硬性约束" in details_text
 
-    QTest.mouseClick(window.tier_cards.cards["premium"], Qt.MouseButton.LeftButton)
+    QTest.mouseClick(window.quote_option_cards.cards["premium"], Qt.MouseButton.LeftButton)
     assert window.quote_options_table.currentRow() == 2
-    assert window.tier_cards.selected_level == "premium"
+    assert window.quote_option_cards.selected_level == "premium"
     assert window.accept_budget_conflict_checkbox.isEnabled() is True
 
     window.quote_options_table.selectRow(1)
-    assert window.tier_cards.selected_level == "standard"
+    assert window.quote_option_cards.selected_level == "standard"
     assert window.accept_budget_conflict_checkbox.isEnabled() is True
 
     window.accept_budget_conflict_checkbox.setChecked(True)
     window.apply_quote_option_button.click()
-    assert window.tier_cards.cards == {}
+    assert window.quote_option_cards.cards == {}
     assert window.quote_options_table.rowCount() == 0
 
     window.close()
@@ -580,4 +600,113 @@ def test_quote_banner_status_label_is_single_line_without_duplicate_batch_total(
     assert "¥38,332.60" not in window.quote_status_label.text()
 
     window.close()
+    app.processEvents()
+
+
+def test_toolbar_undo_revoked_banner_component_unit_and_single_banner_refresh():
+    """Verify toolbar undo, glossary revoked banner, dozen unit load/draft, and non-redundant banner refresh."""
+    app = _ensure_app()
+    api = StubWorkbenchApi()
+    undone_versions: list[int] = []
+    change_records = [
+        {
+            "version": 3,
+            "created_at": "2026-12-31T08:30:00+00:00",
+            "changes": [
+                {
+                    "path": "/name",
+                    "before": "旧名称",
+                    "before_exists": True,
+                    "after": "群岛探险",
+                    "after_exists": True,
+                }
+            ],
+            "undo_of": None,
+        }
+    ]
+    api.list_changes = lambda _pid: list(change_records)
+    api.get_bom = lambda _pid: workspace.bom
+    api.get_chat = lambda _pid: []
+    api.list_projects = lambda: [api.project]
+
+    def fake_undo(_pid, version, _expected_version, _operation_ids):
+        """Record undone version and return updated project."""
+        undone_versions.append(version)
+        api.project["version"] += 1
+        return api.project
+
+    api.undo_change = fake_undo
+
+    local_state = InMemoryLocalStateStore()
+    local_state.set_active_subject_id("sub-1")
+    workspace = ProjectWorkspace(api, MemoryCredentialStore(), local_state)
+    workspace.subject = {"subject_id": "sub-1", "nickname": "Milo"}
+    workspace.current_project = api.project
+    workspace.projects = [api.project]
+    workspace.local_state["cached_changes"] = list(change_records)
+    workspace.bom = {
+        "project_version": 4,
+        "production_set_count": 100,
+        "items": [
+            {
+                "entry_id": "card-1",
+                "category": "card",
+                "name": "主卡牌",
+                "quantity_per_set": 2,
+                "quantity_unit": "dozen",
+                "total_quantity": 2400,
+                "specifications": {"size": "standard", "material": "linen"},
+                "unpriced_attributes": {},
+                "excluded_from_quote": False,
+            }
+        ],
+    }
+    workspace.quote_state = {
+        "current_rule_version": "simulated-v1",
+        "current_quote": None,
+        "history": [],
+        "blocking_fields": [],
+        "needs_recalculation": True,
+    }
+    window = WorkbenchWindow(workspace)
+
+    assert window.component_unit.currentText() == "打"
+    assert window.toolbar_undo_button.isEnabled() is True
+
+    window.toolbar_undo_button.click()
+    assert undone_versions == [3]
+
+    workspace.write_block_reason = "subject_session_revoked"
+    window._refresh_projects()
+    assert "当前访问主体会话已失效" in window.connection_status_label.text()
+    assert window.toolbar_undo_button.isEnabled() is False
+
+    workspace.write_block_reason = None
+    banner_calls = 0
+    original_update_banner = window._update_banner_header
+
+    def counting_update_banner():
+        """Count banner header updates during a single refresh cycle."""
+        nonlocal banner_calls
+        banner_calls += 1
+        original_update_banner()
+
+    window._update_banner_header = counting_update_banner
+    window._refresh_projects()
+    assert banner_calls == 1
+
+    window.component_unit.setCurrentText("个")
+    window.component_unit.setCurrentText("打")
+    assert workspace.draft_for("project-1")["component"]["component_unit"] == "打"
+    window.close()
+
+    reopened_workspace = ProjectWorkspace(api, MemoryCredentialStore(), local_state)
+    reopened_workspace.subject = {"subject_id": "sub-1", "nickname": "Milo"}
+    reopened_workspace.local_state = local_state.load_subject("sub-1")
+    reopened_workspace.current_project = api.project
+    reopened_workspace.projects = [api.project]
+    reopened_workspace.bom = {"production_set_count": 100, "items": []}
+    reopened_window = WorkbenchWindow(reopened_workspace)
+    assert reopened_window.component_unit.currentText() == "打"
+    reopened_window.close()
     app.processEvents()

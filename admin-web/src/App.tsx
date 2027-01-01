@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import type {
   AccessKeyIssued,
+  AccessKeySummary,
   AdminDiagnostic,
   AdminProject,
   AdminSubject,
@@ -17,6 +18,7 @@ type LoginResult = { access_token: string; must_change_password: boolean };
 type View = "login" | "change-password" | "dashboard";
 type SectionId = "authorization" | "projects" | "diagnostics" | "quote-rules";
 type NoticeState = { tone: "info" | "success" | "error"; text: string } | null;
+type StatusMeta = { label: string; tone: "success" | "warning" | "danger" | "" };
 
 const NAV_SECTIONS: ReadonlyArray<{ id: SectionId; label: string }> = [
   { id: "authorization", label: "访问授权" },
@@ -24,6 +26,60 @@ const NAV_SECTIONS: ReadonlyArray<{ id: SectionId; label: string }> = [
   { id: "diagnostics", label: "AI 诊断" },
   { id: "quote-rules", label: "报价规则" },
 ];
+
+const ACCESS_KEY_STATUS_META: Record<AccessKeySummary["status"], StatusMeta> = {
+  active: { label: "有效", tone: "success" },
+  paused: { label: "已暂停", tone: "warning" },
+  revoked: { label: "已撤销", tone: "danger" },
+};
+
+const QUOTE_STATUS_META: Record<AdminProject["quote_status"], StatusMeta> = {
+  current: { label: "当前报价", tone: "success" },
+  outdated: { label: "待重算报价", tone: "warning" },
+  none: { label: "尚无报价", tone: "" },
+};
+
+type AuthCardProps = {
+  titleId: string;
+  title: string;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  notice: NoticeState;
+  busy: boolean;
+  busyLabel: string;
+  submitLabel: string;
+  children: ReactNode;
+};
+
+/** Renders the shared brand frame and form shell for authentication views. */
+function AuthCard({
+  titleId,
+  title,
+  onSubmit,
+  notice,
+  busy,
+  busyLabel,
+  submitLabel,
+  children,
+}: AuthCardProps) {
+  return (
+    <main className="auth-page">
+      <section className="auth-card" aria-labelledby={titleId}>
+        <div className="brand-wordmark">
+          <span className="brand-rule" aria-hidden="true" />
+          <span>BGSA</span>
+        </div>
+        <h1 id={titleId}>{title}</h1>
+        <form onSubmit={onSubmit} className="form-stack">
+          {children}
+          {notice && <p className={`notice ${notice.tone}`} role="alert">{notice.text}</p>}
+          <button className="primary-button" disabled={busy} type="submit">
+            {busy ? busyLabel : submitLabel}
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
 
 /** Renders the BGSA administrator console across login, password update, and operations ledger views. */
 function App() {
@@ -50,7 +106,9 @@ function App() {
 
   useEffect(() => {
     if (view !== "dashboard") return;
+    let frameId: number | null = null;
     function syncActiveSection() {
+      frameId = null;
       let current: SectionId = "authorization";
       for (const section of NAV_SECTIONS) {
         const element = document.getElementById(section.id);
@@ -61,9 +119,38 @@ function App() {
       }
       setActiveSection(current);
     }
-    window.addEventListener("scroll", syncActiveSection, { passive: true });
-    return () => window.removeEventListener("scroll", syncActiveSection);
+    function handleScroll() {
+      if (frameId !== null) return;
+      frameId = window.requestAnimationFrame(syncActiveSection);
+    }
+    window.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", handleScroll);
+      if (frameId !== null) {
+        window.cancelAnimationFrame(frameId);
+      }
+    };
   }, [view]);
+
+  /** Runs an async operator action with busy locking and scoped error notice handling. */
+  async function runAction(
+    task: () => Promise<void>,
+    fallbackMessage: string,
+    setTargetNotice: (value: NoticeState) => void = setNotice,
+  ) {
+    setBusy(true);
+    setTargetNotice(null);
+    try {
+      await task();
+    } catch (error) {
+      setTargetNotice({
+        tone: "error",
+        text: error instanceof Error ? error.message : fallbackMessage,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   /** Loads all dashboard collections and synchronizes local quota and rule drafts. */
   async function loadDashboard(sessionToken: string) {
@@ -90,18 +177,7 @@ function App() {
   /** Reloads all dashboard data on explicit operator request. */
   async function refreshDashboard() {
     if (!token) return;
-    setBusy(true);
-    setNotice(null);
-    try {
-      await loadDashboard(token);
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "刷新失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    await runAction(() => loadDashboard(token), "刷新失败。");
   }
 
   /** Fetches the latest quote rule state and refreshes the draft editor text. */
@@ -124,9 +200,7 @@ function App() {
   /** Authenticates the administrator and routes to password change or dashboard. */
   async function submitLogin(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       const result = await send<LoginResult>("/admin/auth/session", "POST", "", {
         username,
         password,
@@ -139,23 +213,14 @@ function App() {
         setView("dashboard");
         await loadDashboard(result.access_token);
       }
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "登录失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "登录失败。");
   }
 
   /** Submits the mandatory initial password update and opens the dashboard. */
   async function submitPasswordChange(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!token) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       await send<void>("/admin/auth/password", "POST", token, {
         current_password: password,
         new_password: newPassword,
@@ -164,40 +229,22 @@ function App() {
       setNewPassword("");
       setView("dashboard");
       await loadDashboard(token);
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "密码修改失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "密码修改失败。");
   }
 
   /** Persists the global one-time trial mode setting. */
   async function updateTrialPolicy(enabled: boolean) {
     if (!token) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       const policy = await send<TrialPolicy>("/admin/settings/trial", "PUT", token, { enabled });
       setTrialEnabled(policy.enabled);
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "试用政策更新失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "试用政策更新失败。");
   }
 
   /** Updates a single subject row in place without overwriting other local drafts. */
   async function updateSubject(subjectId: string, changes: Partial<AdminSubject>) {
     if (!token) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       const updated = await send<AdminSubject>(
         `/admin/subjects/${subjectId}`,
         "PATCH",
@@ -207,14 +254,7 @@ function App() {
       setSubjects((current) => current.map((subject) =>
         subject.subject_id === subjectId ? updated : subject,
       ));
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "访问主体更新失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "访问主体更新失败。");
   }
 
   /** Confirms and deletes an access subject along with its associated records. */
@@ -225,22 +265,18 @@ function App() {
         "删除该访问主体会一并删除其项目、对话、报价、变更、操作回执和诊断记录。此操作不可恢复。继续吗？",
       )
     ) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       await send<void>(`/admin/subjects/${subjectId}`, "DELETE", token);
       setSubjects((current) => current.filter((subject) => subject.subject_id !== subjectId));
+      setQuotaDrafts((drafts) => {
+        const next = { ...drafts };
+        delete next[subjectId];
+        return next;
+      });
       setProjects((current) => current.filter((project) => project.subject_id !== subjectId));
       setDiagnostics((current) => current.filter((item) => item.subject_id !== subjectId));
       setNotice({ tone: "success", text: `已删除主体 ${subjectId}` });
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "访问主体删除失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "访问主体删除失败。");
   }
 
   /** Confirms and deletes a single project along with its associated records. */
@@ -251,29 +287,18 @@ function App() {
         "删除此项目会一并删除其对话、报价、变更、操作回执和诊断记录。此操作不可恢复。继续吗？",
       )
     ) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       await send<void>(`/admin/projects/${projectId}`, "DELETE", token);
       setProjects((current) => current.filter((project) => project.project_id !== projectId));
       setDiagnostics((current) => current.filter((item) => item.project_id !== projectId));
       setNotice({ tone: "success", text: `已删除项目 ${projectId}` });
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "配置项目删除失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "配置项目删除失败。");
   }
 
   /** Issues or rotates a subject access key and displays the plaintext once in memory. */
   async function changeKey(subjectId: string, action: "issue" | "rotate") {
     if (!token) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       const path = `/admin/subjects/${subjectId}/access-key${action === "rotate" ? "/rotate" : ""}`;
       const result = await send<AccessKeyIssued>(path, "POST", token);
       setOneTimeKey(result.access_key);
@@ -281,22 +306,13 @@ function App() {
       setSubjects((current) => current.map((subject) => (subject.subject_id === subjectId
         ? { ...subject, access_key: { key_id: result.key_id, status: result.status } }
         : subject)));
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "密钥操作失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "密钥操作失败。");
   }
 
   /** Updates the lifecycle status of a subject's existing access key in place. */
   async function updateKeyStatus(subjectId: string, status: "active" | "paused" | "revoked") {
     if (!token) return;
-    setBusy(true);
-    setNotice(null);
-    try {
+    await runAction(async () => {
       const accessKey = await send<NonNullable<AdminSubject["access_key"]>>(
         `/admin/subjects/${subjectId}/access-key`,
         "PATCH",
@@ -306,23 +322,14 @@ function App() {
       setSubjects((current) => current.map((subject) => (subject.subject_id === subjectId
         ? { ...subject, access_key: accessKey }
         : subject)));
-    } catch (error) {
-      setNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "密钥状态更新失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "密钥状态更新失败。");
   }
 
   /** Saves the edited quote rule JSON draft without affecting live customer pricing. */
   async function saveQuoteRuleDraft() {
     if (!token) return;
-    setBusy(true);
-    setRuleNotice(null);
     setRulePreview(null);
-    try {
+    await runAction(async () => {
       const rules = JSON.parse(ruleDraftText) as Record<string, unknown>;
       const saved = await send<{
         draft_rules: Record<string, unknown>;
@@ -330,22 +337,13 @@ function App() {
       }>("/admin/quote-rules/draft", "PUT", token, { rules });
       setSavedQuoteRuleDraft(saved.draft_rules, saved.draft_based_on_version);
       setRuleNotice({ tone: "info", text: "草稿已保存，尚未发布。" });
-    } catch (error) {
-      setRuleNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "报价规则草稿无效。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "报价规则草稿无效。", setRuleNotice);
   }
 
   /** Saves the current draft and computes example quote diffs against the active rule version. */
   async function previewQuoteRuleDraft() {
     if (!token) return;
-    setBusy(true);
-    setRuleNotice(null);
-    try {
+    await runAction(async () => {
       const rules = JSON.parse(ruleDraftText) as Record<string, unknown>;
       const saved = await send<{
         draft_rules: Record<string, unknown>;
@@ -360,14 +358,7 @@ function App() {
       );
       setRulePreview(preview);
       setRuleNotice({ tone: "info", text: "示例差异已计算，当前生效规则未改变。" });
-    } catch (error) {
-      setRuleNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "无法预览报价规则。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "无法预览报价规则。", setRuleNotice);
   }
 
   /** Publishes the previewed draft as a new immutable quote rule version. */
@@ -378,41 +369,23 @@ function App() {
       setRulePreview(null);
       return;
     }
-    setBusy(true);
-    setRuleNotice(null);
-    try {
+    await runAction(async () => {
       await send("/admin/quote-rules/publish", "POST", token, {});
       setRulePreview(null);
       setRuleNotice({ tone: "success", text: "已发布新的不可变规则版本。" });
       await refreshQuoteRules(token);
-    } catch (error) {
-      setRuleNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "规则发布失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "规则发布失败。", setRuleNotice);
   }
 
   /** Republishes a historical rule version's content as a new immutable version. */
   async function rollBackQuoteRules(version: string) {
     if (!token) return;
-    setBusy(true);
-    setRuleNotice(null);
-    try {
+    await runAction(async () => {
       await send(`/admin/quote-rules/versions/${version}/rollback`, "POST", token, {});
       setRulePreview(null);
       setRuleNotice({ tone: "success", text: `已将 ${version} 作为新版本发布。` });
       await refreshQuoteRules(token);
-    } catch (error) {
-      setRuleNotice({
-        tone: "error",
-        text: error instanceof Error ? error.message : "报价规则回退失败。",
-      });
-    } finally {
-      setBusy(false);
-    }
+    }, "报价规则回退失败。", setRuleNotice);
   }
 
   /** Copies the active one-time plaintext key to the clipboard and marks it copied. */
@@ -439,6 +412,7 @@ function App() {
     setOneTimeKey(null);
     setKeyCopied(false);
     setSubjects([]);
+    setQuotaDrafts({});
     setProjects([]);
     setDiagnostics([]);
     setQuoteRules(null);
@@ -450,84 +424,76 @@ function App() {
 
   if (view === "login") {
     return (
-      <main className="auth-page">
-        <section className="auth-card" aria-labelledby="login-title">
-          <div className="brand-wordmark">
-            <span className="brand-rule" aria-hidden="true" />
-            <span>BGSA</span>
-          </div>
-          <h1 id="login-title">管理员登录</h1>
-          <form onSubmit={submitLogin} className="form-stack">
-            <label>
-              管理员账号
-              <input
-                autoComplete="username"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                required
-              />
-            </label>
-            <label>
-              密码
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </label>
-            {notice && <p className={`notice ${notice.tone}`} role="alert">{notice.text}</p>}
-            <button className="primary-button" disabled={busy} type="submit">
-              {busy ? "正在登录…" : "登录"}
-            </button>
-          </form>
-        </section>
-      </main>
+      <AuthCard
+        titleId="login-title"
+        title="管理员登录"
+        onSubmit={submitLogin}
+        notice={notice}
+        busy={busy}
+        busyLabel="正在登录…"
+        submitLabel="登录"
+      >
+        <label>
+          管理员账号
+          <input
+            autoComplete="username"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
+            required
+          />
+        </label>
+        <label>
+          密码
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+          />
+        </label>
+      </AuthCard>
     );
   }
 
   if (view === "change-password") {
     return (
-      <main className="auth-page">
-        <section className="auth-card" aria-labelledby="password-title">
-          <div className="brand-wordmark">
-            <span className="brand-rule" aria-hidden="true" />
-            <span>BGSA</span>
-          </div>
-          <h1 id="password-title">首次登录需要修改密码</h1>
-          <form onSubmit={submitPasswordChange} className="form-stack">
-            <label>
-              当前密码
-              <input
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-              />
-            </label>
-            <label>
-              新密码
-              <input
-                type="password"
-                autoComplete="new-password"
-                placeholder="至少 12 位"
-                minLength={12}
-                value={newPassword}
-                onChange={(event) => setNewPassword(event.target.value)}
-                required
-              />
-            </label>
-            {notice && <p className={`notice ${notice.tone}`} role="alert">{notice.text}</p>}
-            <button className="primary-button" disabled={busy} type="submit">
-              {busy ? "正在保存…" : "保存新密码"}
-            </button>
-          </form>
-        </section>
-      </main>
+      <AuthCard
+        titleId="password-title"
+        title="首次登录需要修改密码"
+        onSubmit={submitPasswordChange}
+        notice={notice}
+        busy={busy}
+        busyLabel="正在保存…"
+        submitLabel="保存新密码"
+      >
+        <label>
+          当前密码
+          <input
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            required
+          />
+        </label>
+        <label>
+          新密码
+          <input
+            type="password"
+            autoComplete="new-password"
+            placeholder="至少 12 位"
+            minLength={12}
+            value={newPassword}
+            onChange={(event) => setNewPassword(event.target.value)}
+            required
+          />
+        </label>
+      </AuthCard>
     );
   }
+
+  const activeSectionLabel = NAV_SECTIONS.find((section) => section.id === activeSection)?.label ?? "访问授权";
 
   return (
     <main className="dashboard-shell">
@@ -559,7 +525,7 @@ function App() {
 
       <section className="main-content">
         <header className="topbar">
-          <h1>访问授权</h1>
+          <h1>{activeSectionLabel}</h1>
           <div className="topbar-actions">
             <button
               className="secondary-button"
@@ -629,7 +595,11 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {subjects.map((subject) => (
+                {subjects.map((subject) => {
+                  const keyStatusMeta = subject.access_key
+                    ? ACCESS_KEY_STATUS_META[subject.access_key.status]
+                    : null;
+                  return (
                   <tr key={subject.subject_id}>
                     <td><span className="cell-id">{subject.subject_id}</span></td>
                     <td>
@@ -662,21 +632,9 @@ function App() {
                       </span>
                     </td>
                     <td>
-                      {subject.access_key ? (
-                        <span
-                          className={`status-badge ${
-                            subject.access_key.status === "active"
-                              ? "success"
-                              : subject.access_key.status === "paused"
-                                ? "warning"
-                                : "danger"
-                          }`}
-                        >
-                          {subject.access_key.status === "active"
-                            ? "有效"
-                            : subject.access_key.status === "paused"
-                              ? "已暂停"
-                              : "已撤销"}
+                      {keyStatusMeta ? (
+                        <span className={`status-badge ${keyStatusMeta.tone}`}>
+                          {keyStatusMeta.label}
                         </span>
                       ) : (
                         <span className="muted">尚未发放</span>
@@ -756,7 +714,8 @@ function App() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {subjects.length === 0 && (
                   <tr><td className="empty-state" colSpan={6}>暂时没有访问主体。</td></tr>
                 )}
@@ -785,25 +744,15 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {projects.map((project) => (
+                {projects.map((project) => {
+                  const quoteStatusMeta = QUOTE_STATUS_META[project.quote_status] ?? QUOTE_STATUS_META.none;
+                  return (
                   <tr key={project.project_id}>
                     <td><span className="cell-id">{project.project_id}</span></td>
                     <td><span className="cell-id">{project.subject_id}</span></td>
                     <td>
-                      <span
-                        className={`status-badge ${
-                          project.quote_status === "current"
-                            ? "success"
-                            : project.quote_status === "outdated"
-                              ? "warning"
-                              : ""
-                        }`}
-                      >
-                        {project.quote_status === "current"
-                          ? "当前报价"
-                          : project.quote_status === "outdated"
-                            ? "待重算报价"
-                            : "尚无报价"}
+                      <span className={`status-badge ${quoteStatusMeta.tone}`}>
+                        {quoteStatusMeta.label}
                       </span>
                     </td>
                     <td className="cell-num">
@@ -823,7 +772,8 @@ function App() {
                       </button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
                 {projects.length === 0 && (
                   <tr><td className="empty-state" colSpan={6}>还没有配置项目。</td></tr>
                 )}
@@ -852,7 +802,7 @@ function App() {
                   <th>状态</th>
                   <th>项目版本</th>
                   <th>耗时</th>
-                  <th>错误码</th>
+                  <th>标准错误码</th>
                 </tr>
               </thead>
               <tbody>
