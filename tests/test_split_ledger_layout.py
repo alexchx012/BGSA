@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QSplitter, QTabWidget
+from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QTableWidget, QTabWidget
 
 from bgsa.client.local_state import InMemoryLocalStateStore
 from bgsa.client.settings import SERVICE_URL, TEST_BUILD_LABEL
@@ -485,6 +485,99 @@ def test_structured_spec_editor_syncs_bidirectionally_with_collapsible_json_edit
     window.spec_editor.field_inputs["face_count"].setText("12")
     payload_die = window._component_payload(2)
     assert payload_die["specifications"]["face_count"] == 12
+
+    window.close()
+    app.processEvents()
+
+
+def test_ledger_tables_hide_vertical_headers_and_use_explicit_column_sizing():
+    """Verify all six ledger tables hide row-number headers and configure readable column resize modes."""
+    app, window, _workspace, _api = _build_window()
+    all_tables = (
+        window.bom_table,
+        window.changes_table,
+        window.quote_detail_table,
+        window.quote_options_table,
+        window.option_constraints_table,
+        window.quote_history_table,
+    )
+    for table in all_tables:
+        assert table.verticalHeader().isHidden() is True
+        assert table.verticalHeader().defaultSectionSize() == 32
+        assert table.showGrid() is True
+        assert table.horizontalScrollMode() == QTableWidget.ScrollMode.ScrollPerPixel
+
+    bom_header = window.bom_table.horizontalHeader()
+    assert bom_header.stretchLastSection() is False
+    for col in (1, 4, 5, 6):
+        assert bom_header.sectionResizeMode(col) == QHeaderView.ResizeMode.ResizeToContents
+    assert bom_header.sectionResizeMode(2) == QHeaderView.ResizeMode.Interactive
+    assert window.bom_table.columnWidth(2) == 116
+    assert bom_header.sectionResizeMode(3) == QHeaderView.ResizeMode.Stretch
+
+    changes_header = window.changes_table.horizontalHeader()
+    assert changes_header.stretchLastSection() is False
+    for col in (0, 1, 3):
+        assert changes_header.sectionResizeMode(col) == QHeaderView.ResizeMode.ResizeToContents
+    assert changes_header.sectionResizeMode(2) == QHeaderView.ResizeMode.Stretch
+
+    detail_header = window.quote_detail_table.horizontalHeader()
+    assert detail_header.stretchLastSection() is False
+    for col in (1, 3, 5, 6):
+        assert detail_header.sectionResizeMode(col) == QHeaderView.ResizeMode.ResizeToContents
+    for col, expected_width in ((0, 108), (2, 112), (4, 140)):
+        assert detail_header.sectionResizeMode(col) == QHeaderView.ResizeMode.Interactive
+        assert window.quote_detail_table.columnWidth(col) == expected_width
+    assert detail_header.sectionResizeMode(7) == QHeaderView.ResizeMode.Stretch
+
+    options_header = window.quote_options_table.horizontalHeader()
+    assert options_header.stretchLastSection() is False
+    for col in (0, 1, 2, 3, 5):
+        assert options_header.sectionResizeMode(col) == QHeaderView.ResizeMode.ResizeToContents
+    assert options_header.sectionResizeMode(4) == QHeaderView.ResizeMode.Stretch
+
+    constraints_header = window.option_constraints_table.horizontalHeader()
+    assert constraints_header.stretchLastSection() is False
+    for col in (2, 4):
+        assert constraints_header.sectionResizeMode(col) == QHeaderView.ResizeMode.ResizeToContents
+    for col in (1, 3):
+        assert constraints_header.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch
+
+    history_header = window.quote_history_table.horizontalHeader()
+    for col in range(4):
+        assert history_header.sectionResizeMode(col) == QHeaderView.ResizeMode.Stretch
+
+    assert window.chat_history.document().documentMargin() == 6
+
+    window.close()
+    app.processEvents()
+
+
+def test_quote_banner_status_label_is_single_line_without_duplicate_batch_total():
+    """Verify confirmed quote status shows concise single-line text without duplicating batch total."""
+    app, window, workspace, api = _build_window()
+    window.preview_quote_button.click()
+    window.confirm_quote_button.click()
+
+    status_text = window.quote_status_label.text()
+    assert status_text == "当前完整报价 · 2026-12-31 08:30"
+    assert "\n" not in status_text
+    assert "¥38,332.60" not in status_text
+    assert "模拟" not in status_text
+    assert "simulated-v1" not in status_text
+    assert "¥38,332.60" in window.price_sub_label.text()
+
+    partial_quote = {**api.quote, "is_current": True, "is_partial": True}
+    workspace.quote_state = {
+        "current_rule_version": "simulated-v1",
+        "current_quote": partial_quote,
+        "history": [partial_quote],
+        "blocking_fields": [],
+        "needs_recalculation": False,
+    }
+    window._show_quotes()
+    assert window.quote_status_label.text() == "当前部分报价 · 2026-12-31 08:30"
+    assert "¥38,332.60" not in window.quote_status_label.text()
 
     window.close()
     app.processEvents()

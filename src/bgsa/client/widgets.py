@@ -138,10 +138,10 @@ def format_chat_transcript_html(messages: list[dict[str, Any]]) -> str:
         escaped = html.escape(content).replace("\r\n", "\n").replace("\n", "<br/>")
         if role == "user":
             blocks.append(
-                f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:10px;">'
+                f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:8px;">'
                 f'<tr><td width="16%"></td>'
                 f'<td style="background-color:{p["surface_alt"]};border:1px solid {p["border"]};'
-                f'padding:8px 10px;">'
+                f'padding:7px 10px;">'
                 f'<div style="font-size:12px;font-weight:700;color:{p["ink_secondary"]};'
                 f'margin-bottom:4px;">你</div>'
                 f'<div style="font-size:13px;color:{p["ink"]};line-height:1.5;">{escaped}</div>'
@@ -149,9 +149,9 @@ def format_chat_transcript_html(messages: list[dict[str, Any]]) -> str:
             )
         else:
             blocks.append(
-                f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:10px;">'
+                f'<table width="100%" cellspacing="0" cellpadding="0" style="margin-bottom:8px;">'
                 f'<tr><td style="background-color:{p["surface"]};border:1px solid {p["border_subtle"]};'
-                f'border-left:3px solid {p["accent"]};padding:8px 10px;">'
+                f'border-left:3px solid {p["accent"]};padding:7px 10px;">'
                 f'<div style="font-size:12px;font-weight:700;color:{p["accent"]};'
                 f'margin-bottom:4px;">AI</div>'
                 f'<div style="font-size:13px;color:{p["ink"]};line-height:1.5;">{escaped}</div>'
@@ -327,12 +327,18 @@ class TierCardWidget(QFrame):
         self.batch_summary_label.setObjectName("PriceSub")
         layout.addWidget(self.batch_summary_label)
 
-        self.rationale_label = QLabel(str(option.get("difference_reason", "")), self)
+        changes = list(option.get("changes") or [])
+        raw_reason = str(option.get("difference_reason", "")).strip()
+        if changes:
+            rationale_text = raw_reason.split("，原因是", 1)[0].strip()
+        else:
+            rationale_text = "保持当前配置规格"
+
+        self.rationale_label = QLabel(rationale_text, self)
         self.rationale_label.setObjectName("MutedLabel")
         self.rationale_label.setWordWrap(True)
         layout.addWidget(self.rationale_label)
 
-        changes = list(option.get("changes") or [])
         for change in changes[:4]:
             field_label = change.get("field_label") or SPECIFICATION_LABELS.get(
                 str(change.get("field", "")), str(change.get("field", ""))
@@ -344,10 +350,11 @@ class TierCardWidget(QFrame):
             layout.addWidget(diff_label)
             self.diff_labels.append(diff_label)
 
-        if not changes:
-            unchanged = QLabel("保留当前规格配置", self)
-            unchanged.setObjectName("MutedLabel")
-            layout.addWidget(unchanged)
+        self.overflow_label: QLabel | None = None
+        if len(changes) > 4:
+            self.overflow_label = QLabel(f"另有 {len(changes) - 4} 项调整", self)
+            self.overflow_label.setObjectName("MutedLabel")
+            layout.addWidget(self.overflow_label)
 
         layout.addStretch(1)
 
