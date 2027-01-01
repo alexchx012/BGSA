@@ -53,21 +53,19 @@ QWidget {{
     font-size: 13px;
 }}
 
-QToolBar#TopToolbar {{
+QFrame#TopToolbar {{
     background-color: {p['surface']};
     border: none;
     border-bottom: 1px solid {p['border']};
-    spacing: 8px;
-    padding: 6px 12px;
 }}
 
 QLabel#BrandMark {{
     color: {p['primary_fill']};
     font-family: {MONO_FONT_STACK};
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 700;
-    letter-spacing: 1px;
-    padding: 2px 6px 2px 8px;
+    letter-spacing: 1.2px;
+    padding: 3px 8px 3px 10px;
     border-left: 3px solid {p['accent']};
 }}
 
@@ -75,7 +73,7 @@ QLabel#ToolbarDivider {{
     background-color: {p['border']};
     min-width: 1px;
     max-width: 1px;
-    margin: 4px 2px;
+    margin: 4px 4px;
 }}
 
 QStatusBar {{

@@ -6,7 +6,16 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QHeaderView, QSplitter, QTableWidget, QTabWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHeaderView,
+    QLabel,
+    QSplitter,
+    QTableWidget,
+    QTabWidget,
+    QToolBar,
+)
+from qfluentwidgets import DropDownPushButton, RoundMenu, TogglePushButton
 
 from bgsa.client.local_state import InMemoryLocalStateStore
 from bgsa.client.settings import SERVICE_URL, TEST_BUILD_LABEL
@@ -170,10 +179,17 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert window.alert_bar.isHidden() is True
     assert window.connection_badge.objectName() == "ConnectionBadge"
     assert window.connection_badge.property("state") == "ok"
-    assert window.rounds_tag.objectName() == "MetaTag"
     assert window.beta_badge.objectName() == "BetaBadge"
     assert window.beta_badge.text() == TEST_BUILD_LABEL
     assert window.service_url_label.text() == SERVICE_URL
+    assert window.top_bar.objectName() == "TopToolbar"
+    assert window.findChildren(QToolBar) == []
+    assert window.top_bar.height() >= 54
+    assert isinstance(window.project_info_button, TogglePushButton)
+    assert isinstance(window.account_menu_button, DropDownPushButton)
+    assert isinstance(window.account_menu, RoundMenu)
+    assert window.pending_operation_button.isHidden() is True
+    assert not hasattr(window, "rounds_tag")
     assert window.toolbar_undo_button.text() == "撤销"
     assert window.toolbar_undo_button.isEnabled() is False
     assert WorkbenchWindow.category_key_to_label["card"] == "卡牌"
@@ -181,6 +197,52 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert hasattr(window, "_build_project_drawer")
     assert hasattr(window, "_build_chat_panel")
     assert hasattr(window, "_refresh_ledger_views")
+
+    window.close()
+    app.processEvents()
+
+
+def test_chat_panel_header_uses_concise_title_without_rounds_tag():
+    """Verify left chat panel title is 'AI 对话' and no '≤5 轮工具' tag is rendered."""
+    app, window, _workspace, _api = _build_window()
+    left_pane = window.main_splitter.widget(0)
+    label_texts = [label.text() for label in left_pane.findChildren(QLabel)]
+
+    assert "AI 对话" in label_texts
+    assert "AI 配置对话" not in label_texts
+    assert not any("5 轮工具" in text for text in label_texts)
+    assert not hasattr(window, "rounds_tag")
+
+    window.close()
+    app.processEvents()
+
+
+def test_top_bar_spacing_and_conditional_pending_button_visibility():
+    """Verify modern top bar height/spacing and that pending button shows only when pending ops exist."""
+    app, window, workspace, _api = _build_window()
+    window.show()
+    app.processEvents()
+
+    layout = window.top_bar.layout()
+    margins = layout.contentsMargins()
+    assert margins.top() >= 10
+    assert margins.bottom() >= 10
+    assert margins.left() >= 16
+    assert margins.right() >= 16
+    assert layout.spacing() >= 10
+    assert window.top_bar.minimumHeight() >= 56
+    assert window.pending_operation_button.isHidden() is True
+
+    workspace.local_state["pending_operations"] = [
+        {"operation_id": "op-1", "step_id": "step-1", "kind": "save_project"}
+    ]
+    window._update_connection_chrome()
+    assert window.pending_operation_button.isHidden() is False
+    assert window.pending_operation_button.text() == "待确认 (1)"
+
+    workspace.local_state["pending_operations"] = []
+    window._update_connection_chrome()
+    assert window.pending_operation_button.isHidden() is True
 
     window.close()
     app.processEvents()
@@ -433,8 +495,8 @@ def test_component_category_draft_persists_and_restores_non_zero_category():
     app.processEvents()
 
 
-def test_access_key_and_switch_subject_buttons_have_distinct_behaviors(monkeypatch):
-    """Verify access_key_button authorizes directly while switch_subject_button prompts draft choice."""
+def test_account_menu_actions_preserve_access_key_and_switch_subject_behaviors(monkeypatch):
+    """Verify account menu exposes access key and switch subject actions with distinct behaviors."""
     app, window, _workspace, _api = _build_window()
     events: list[str] = []
 
@@ -469,11 +531,14 @@ def test_access_key_and_switch_subject_buttons_have_distinct_behaviors(monkeypat
     monkeypatch.setattr(window_module, "QMessageBox", FakeMessageBox)
     monkeypatch.setattr(window_module.QInputDialog, "getText", fake_get_text)
 
-    window.access_key_button.click()
+    action_texts = [action.text() for action in window.account_menu.actions()]
+    assert "输入访问密钥" in action_texts
+    assert "切换访问主体" in action_texts
+    window.access_key_action.trigger()
     assert events == ["key_prompt"]
 
     events.clear()
-    window.switch_subject_button.click()
+    window.switch_subject_action.trigger()
     assert events == ["switch_dialog"]
 
     window.close()

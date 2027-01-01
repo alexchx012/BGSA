@@ -19,17 +19,21 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
-    QToolBar,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
+    Action,
     CheckBox,
     ComboBox,
+    DropDownPushButton,
+    FluentIcon,
     LineEdit,
     PrimaryPushButton,
     PushButton,
+    RoundMenu,
     TextEdit,
+    TogglePushButton,
 )
 
 from bgsa.client.api import ApiError
@@ -79,73 +83,91 @@ class WorkbenchWindow(QMainWindow):
         self.setWindowTitle(f"BGSA 桌游配置助手 · v{CLIENT_VERSION} · {TEST_BUILD_LABEL}")
         self.setMinimumSize(1120, 700)
         self.resize(1380, 840)
-        self._build_toolbar()
         self._build_workspace()
         self._build_status_bar()
         self._connect_local_draft_signals()
         self._refresh_projects()
 
-    def _build_toolbar(self) -> None:
-        """Build the fixed top toolbar with project switcher and subject controls."""
-        toolbar = QToolBar("项目工具栏", self)
-        toolbar.setObjectName("TopToolbar")
-        toolbar.setMovable(False)
-        self.addToolBar(Qt.ToolBarArea.TopToolBarArea, toolbar)
+    def _build_toolbar(self) -> QFrame:
+        """Build the modern top header bar with Fluent project controls and compact account menu."""
+        self.top_bar = QFrame(self)
+        self.top_bar.setObjectName("TopToolbar")
+        self.top_bar.setMinimumHeight(58)
 
-        brand = QLabel("BGSA", self)
+        layout = QHBoxLayout(self.top_bar)
+        layout.setContentsMargins(18, 12, 18, 12)
+        layout.setSpacing(12)
+
+        brand = QLabel("BGSA", self.top_bar)
         brand.setObjectName("BrandMark")
-        toolbar.addWidget(brand)
+        layout.addWidget(brand)
 
-        divider = QLabel(self)
+        divider = QLabel(self.top_bar)
         divider.setObjectName("ToolbarDivider")
-        divider.setFixedHeight(20)
-        toolbar.addWidget(divider)
+        divider.setFixedHeight(22)
+        layout.addWidget(divider)
 
-        project_label = QLabel("项目", self)
+        project_label = QLabel("项目", self.top_bar)
         project_label.setObjectName("FieldLabel")
-        toolbar.addWidget(project_label)
+        layout.addWidget(project_label)
 
-        self.project_selector = ComboBox(self)
-        self.project_selector.setMinimumWidth(240)
+        self.project_selector = ComboBox(self.top_bar)
+        self.project_selector.setMinimumWidth(260)
+        self.project_selector.setFixedHeight(34)
         self.project_selector.currentIndexChanged.connect(self._select_project)
-        toolbar.addWidget(self.project_selector)
+        layout.addWidget(self.project_selector)
 
-        self.create_button = PushButton("新建", self)
+        self.create_button = PushButton(FluentIcon.ADD, "新建", self.top_bar)
+        self.create_button.setFixedHeight(34)
         self.create_button.clicked.connect(self._create_project)
-        toolbar.addWidget(self.create_button)
+        layout.addWidget(self.create_button)
 
-        self.project_info_button = PushButton("项目信息", self)
-        self.project_info_button.setCheckable(True)
+        self.project_info_button = TogglePushButton(FluentIcon.INFO, "项目信息", self.top_bar)
+        self.project_info_button.setFixedHeight(34)
         self.project_info_button.setChecked(False)
         self.project_info_button.toggled.connect(self._toggle_project_drawer)
-        toolbar.addWidget(self.project_info_button)
+        layout.addWidget(self.project_info_button)
 
-        self.toolbar_undo_button = PushButton("撤销", self)
+        self.toolbar_undo_button = PushButton(FluentIcon.RETURN, "撤销", self.top_bar)
+        self.toolbar_undo_button.setFixedHeight(34)
         self.toolbar_undo_button.setEnabled(False)
         self.toolbar_undo_button.clicked.connect(self._undo_latest_change)
-        toolbar.addWidget(self.toolbar_undo_button)
+        layout.addWidget(self.toolbar_undo_button)
 
-        spacer = QWidget(self)
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        toolbar.addWidget(spacer)
+        layout.addStretch(1)
 
-        self.pending_operation_button = PushButton("待确认", self)
+        self.pending_operation_button = PushButton(FluentIcon.SYNC, "待确认", self.top_bar)
+        self.pending_operation_button.setObjectName("PendingActionButton")
+        self.pending_operation_button.setFixedHeight(34)
+        self.pending_operation_button.setVisible(False)
         self.pending_operation_button.clicked.connect(self._recover_pending_operation)
-        toolbar.addWidget(self.pending_operation_button)
+        layout.addWidget(self.pending_operation_button)
 
-        self.access_key_button = PushButton("访问密钥", self)
-        self.access_key_button.clicked.connect(lambda: self._authorize_with_key())
-        toolbar.addWidget(self.access_key_button)
+        self.account_menu = RoundMenu(parent=self)
+        self.access_key_action = Action(FluentIcon.VPN, "输入访问密钥", self)
+        self.access_key_action.triggered.connect(lambda: self._authorize_with_key())
+        self.switch_subject_action = Action(FluentIcon.PEOPLE, "切换访问主体", self)
+        self.switch_subject_action.triggered.connect(self._switch_subject)
+        self.account_menu.addAction(self.access_key_action)
+        self.account_menu.addAction(self.switch_subject_action)
 
-        self.switch_subject_button = PushButton("切换主体", self)
-        self.switch_subject_button.clicked.connect(self._switch_subject)
-        toolbar.addWidget(self.switch_subject_button)
+        self.account_menu_button = DropDownPushButton(FluentIcon.PEOPLE, "账号", self.top_bar)
+        self.account_menu_button.setFixedHeight(34)
+        self.account_menu_button.setMenu(self.account_menu)
+        layout.addWidget(self.account_menu_button)
+        return self.top_bar
 
     def _build_workspace(self) -> None:
-        """Assemble the contextual alert bar and the horizontal split-ledger workspace."""
+        """Assemble the top header bar, contextual alert bar, and split-ledger workspace."""
         host = QWidget(self)
-        root = QVBoxLayout(host)
-        root.setContentsMargins(12, 8, 12, 8)
+        shell = QVBoxLayout(host)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        shell.addWidget(self._build_toolbar())
+
+        body = QWidget(host)
+        root = QVBoxLayout(body)
+        root.setContentsMargins(12, 10, 12, 10)
         root.setSpacing(8)
 
         self.alert_bar = QFrame(host)
@@ -170,6 +192,7 @@ class WorkbenchWindow(QMainWindow):
         self.main_splitter.setSizes([560, 780])
         root.addWidget(self.main_splitter, 1)
 
+        shell.addWidget(body, 1)
         self.setCentralWidget(host)
 
     def _build_status_bar(self) -> None:
@@ -368,13 +391,10 @@ class WorkbenchWindow(QMainWindow):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        title = QLabel("AI 配置对话", panel)
+        title = QLabel("AI 对话", panel)
         title.setObjectName("PanelTitle")
-        self.rounds_tag = QLabel("≤5 轮工具", panel)
-        self.rounds_tag.setObjectName("MetaTag")
         header.addWidget(title)
         header.addStretch(1)
-        header.addWidget(self.rounds_tag)
         layout.addLayout(header)
 
         self.constraints_strip = ConstraintsStripWidget(panel)
@@ -887,6 +907,13 @@ class WorkbenchWindow(QMainWindow):
         self.pending_operation_button.setText(
             f"待确认 ({pending_count})" if pending_count else "待确认"
         )
+        self.pending_operation_button.setVisible(pending_count > 0)
+        subject_nickname = (
+            self.workspace.subject.get("nickname", "").strip()
+            if isinstance(self.workspace.subject, dict)
+            else ""
+        )
+        self.account_menu_button.setText(subject_nickname or "账号")
 
         if self.workspace.write_block_reason == "client_api_incompatible":
             self.connection_status_label.setText(
