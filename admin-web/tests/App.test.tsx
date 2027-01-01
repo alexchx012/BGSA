@@ -1,7 +1,53 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "../src/App";
+
+/** Extracts the declaration block body for an exact CSS selector. */
+function cssBlock(css: string, selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const match = css.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+  if (!match) throw new Error(`Missing CSS selector: ${selector}`);
+  return match[1];
+}
+
+/** Resolves a CSS color value or custom property reference to a hex color string. */
+function resolveColor(css: string, value: string): string {
+  const varMatch = value.trim().match(/^var\((--[a-z0-9-]+)\)$/i);
+  if (!varMatch) return value.trim();
+  const root = cssBlock(css, ":root");
+  const tokenMatch = root.match(new RegExp(`${varMatch[1]}\\s*:\s*([^;]+);`));
+  if (!tokenMatch) throw new Error(`Missing CSS token: ${varMatch[1]}`);
+  return tokenMatch[1].trim();
+}
+
+/** Computes WCAG 2.1 relative luminance for a 6-digit hex color. */
+function relativeLuminance(hex: string): number {
+  const normalized = hex.replace("#", "");
+  const channels = [0, 2, 4].map((offset) => {
+    const srgb = Number.parseInt(normalized.slice(offset, offset + 2), 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+/** Computes WCAG 2.1 contrast ratio between two 6-digit hex colors. */
+function contrastRatio(foregroundHex: string, backgroundHex: string): number {
+  const l1 = relativeLuminance(foregroundHex);
+  const l2 = relativeLuminance(backgroundHex);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/** Reads a single property value from a CSS declaration block. */
+function cssProperty(block: string, property: string): string {
+  const match = block.match(new RegExp(`${property}\\s*:\s*([^;]+);`));
+  if (!match) throw new Error(`Missing CSS property: ${property}`);
+  return match[1].trim();
+}
 
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -349,5 +395,37 @@ describe("administrator access management", () => {
     ]) {
       expect(screen.queryByText(new RegExp(banned))).not.toBeInTheDocument();
     }
+  });
+
+  it("enforces no-wrap action buttons, WCAG AA secondary text contrast, and key modal width", () => {
+    const css = readFileSync(resolve(import.meta.dirname, "../src/styles.css"), "utf8");
+
+    for (const selector of [".primary-button", ".secondary-button", ".small-button"]) {
+      const block = cssBlock(css, selector);
+      expect(cssProperty(block, "white-space")).toBe("nowrap");
+      expect(cssProperty(block, "flex-shrink")).toBe("0");
+    }
+    expect(cssProperty(cssBlock(css, ".quota-control input"), "flex-shrink")).toBe("0");
+
+    const panelBg = resolveColor(css, cssProperty(cssBlock(css, ".panel-heading"), "background"));
+    const surfaceBg = resolveColor(css, "var(--surface)");
+    const hoverBg = resolveColor(css, "var(--surface-hover)");
+    const privacyColor = resolveColor(css, cssProperty(cssBlock(css, ".privacy-note"), "color"));
+    const subtleCountColor = resolveColor(css, cssProperty(cssBlock(css, ".subtle-count"), "color"));
+    const cellSubColor = resolveColor(css, cssProperty(cssBlock(css, ".cell-sub"), "color"));
+
+    expect(contrastRatio(privacyColor, panelBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(subtleCountColor, panelBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(cellSubColor, surfaceBg)).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio(cellSubColor, hoverBg)).toBeGreaterThanOrEqual(4.5);
+
+    const keyModalWidth = cssProperty(cssBlock(css, ".key-modal"), "width");
+    const widthMatch = keyModalWidth.match(/min\(100%,\s*(\d+)px\)/);
+    expect(widthMatch).not.toBeNull();
+    expect(Number(widthMatch?.[1])).toBeGreaterThanOrEqual(520);
+
+    const keyValueBlock = cssBlock(css, ".key-value");
+    expect(cssProperty(keyValueBlock, "overflow-wrap")).toBe("anywhere");
+    expect(Number.parseFloat(cssProperty(keyValueBlock, "font-size"))).toBeLessThanOrEqual(12.5);
   });
 });
