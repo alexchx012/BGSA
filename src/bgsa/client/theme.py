@@ -1,6 +1,7 @@
+import fluentqt
 from PySide6.QtGui import QColor, QFont, QPalette
 from PySide6.QtWidgets import QApplication
-from qfluentwidgets import setThemeColor
+from fluentqt import Theme
 
 PALETTE: dict[str, str] = {
     "canvas": "#F2F0EB",
@@ -456,8 +457,37 @@ QScrollBar::sub-page:horizontal {{
 
 
 def apply_workbench_theme(app: QApplication) -> None:
-    """Apply the Heidelberg Press-Proof Ledger typography, carbon primary color, selection palette, and QSS."""
-    setThemeColor(PALETTE["primary_fill"])
+    """Apply Fluent-Qt theme tokens, Heidelberg Press-Proof Ledger typography, selection palette, and QSS."""
+    fluentqt.initialize_resources()
+    fluentqt.set_theme(Theme.Light)
+    fluentqt.set_accent_color(QColor(PALETTE["primary_fill"]))
+    fluentqt.apply_theme_overrides(
+        {
+            "light": {
+                "bgCanvas": PALETTE["canvas"],
+                "bgLayer": PALETTE["surface"],
+                "bgLayerAlt": PALETTE["surface_alt"],
+                "bgSolid": PALETTE["surface"],
+                "strokeCard": PALETTE["border"],
+                "strokeDefault": PALETTE["border"],
+                "strokeDivider": PALETTE["border_subtle"],
+                "strokeStrong": PALETTE["border_strong"],
+                "accentDefault": PALETTE["primary_fill"],
+                "accentSecondary": PALETTE["primary_hover"],
+                "textPrimary": PALETTE["ink"],
+                "textSecondary": PALETTE["ink_secondary"],
+                "textTertiary": PALETTE["ink_muted"],
+                "textOnAccent": PALETTE["primary_text"],
+                "textAccentPrimary": PALETTE["accent"],
+                "systemSuccess": PALETTE["success"],
+                "systemSuccessBg": PALETTE["success_soft"],
+                "systemCaution": PALETTE["warning"],
+                "systemCautionBg": PALETTE["warning_soft"],
+                "systemCritical": PALETTE["danger"],
+                "systemCriticalBg": PALETTE["danger_soft"],
+            }
+        }
+    )
     font = QFont(UI_FONT_FAMILY)
     font.setPixelSize(13)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)

@@ -6,8 +6,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
-from qfluentwidgets import LineEdit, TextEdit, themeColor
+from PySide6.QtWidgets import QApplication, QTextEdit
+import fluentqt
+from fluentqt import Card, LineEdit
 
 from bgsa.client import main as client_main
 from bgsa.client.theme import PALETTE, apply_workbench_theme, build_workbench_qss
@@ -57,7 +58,11 @@ def test_theme_uses_carbon_primary_palette_table_selection_and_slim_scrollbars()
     app = _ensure_app()
     apply_workbench_theme(app)
 
-    assert themeColor().name().upper() == PALETTE["primary_fill"]
+    assert fluentqt.accent_color().name().upper() == PALETTE["primary_fill"]
+    tokens = fluentqt.widget_theme_tokens(Card())
+    assert tokens["colors"]["bgCanvas"].name().upper() == PALETTE["canvas"]
+    assert tokens["colors"]["bgLayer"].name().upper() == PALETTE["surface"]
+    assert tokens["colors"]["accentDefault"].name().upper() == PALETTE["primary_fill"]
     palette = app.palette()
     expected_highlight = QColor(PALETTE["accent_soft"]).name().upper()
     expected_text = QColor(PALETTE["ink"]).name().upper()
@@ -275,7 +280,7 @@ def test_format_chat_transcript_html_escapes_html_and_preserves_plain_text():
     assert "padding:7px 10px;" in rendered
     assert "margin-bottom:8px;" in rendered
 
-    editor = TextEdit()
+    editor = QTextEdit()
     editor.setHtml(rendered)
     plain = editor.toPlainText()
     assert "你" in plain
@@ -303,7 +308,7 @@ def test_format_chat_transcript_html_renders_optional_tool_step_summary():
     rendered = format_chat_transcript_html(messages)
     assert PALETTE["ink_muted"] in rendered
 
-    editor = TextEdit()
+    editor = QTextEdit()
     editor.setHtml(rendered)
     plain = editor.toPlainText()
     assert "已添加主卡牌并尝试预览报价。" in plain

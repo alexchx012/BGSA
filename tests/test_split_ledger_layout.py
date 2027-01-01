@@ -15,7 +15,20 @@ from PySide6.QtWidgets import (
     QTabWidget,
     QToolBar,
 )
-from qfluentwidgets import DropDownPushButton, RoundMenu, TogglePushButton
+from fluentqt import (
+    Button,
+    Card,
+    CheckBox,
+    ComboBox,
+    DropDownButton,
+    FluentMenu,
+    LineEdit,
+    ProgressBar,
+    ScrollView,
+    TextEdit,
+    ToggleButton,
+    Window,
+)
 
 from bgsa.client.local_state import InMemoryLocalStateStore
 from bgsa.client.settings import SERVICE_URL, TEST_BUILD_LABEL
@@ -182,13 +195,22 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert window.beta_badge.objectName() == "BetaBadge"
     assert window.beta_badge.text() == TEST_BUILD_LABEL
     assert window.service_url_label.text() == SERVICE_URL
+    assert isinstance(window, Window)
     assert window.top_bar.objectName() == "TopToolbar"
     assert window.findChildren(QToolBar) == []
     assert window.top_bar.height() >= 58
-    assert isinstance(window.project_info_button, TogglePushButton)
-    assert isinstance(window.subject_menu_button, DropDownPushButton)
-    assert isinstance(window.subject_menu, RoundMenu)
+    assert isinstance(window.project_selector, ComboBox)
+    assert isinstance(window.create_button, Button)
+    assert isinstance(window.project_info_button, ToggleButton)
+    assert isinstance(window.subject_menu_button, DropDownButton)
+    assert isinstance(window.subject_menu, FluentMenu)
     assert window.subject_menu_button.menu() is window.subject_menu
+    assert isinstance(window.quote_banner, Card)
+    assert isinstance(window.completeness_bar, ProgressBar)
+    assert isinstance(window.chat_privacy_acknowledgement, CheckBox)
+    assert isinstance(window.chat_input, TextEdit)
+    assert isinstance(window.production_set_count_input, LineEdit)
+    assert isinstance(window.pages.widget(1), ScrollView)
     assert window.pending_operation_button.isHidden() is True
     assert not hasattr(window, "rounds_tag")
     assert window.toolbar_undo_button.text() == "撤销"

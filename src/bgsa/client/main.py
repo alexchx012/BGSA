@@ -1,7 +1,8 @@
 import sys
 
+import fluentqt
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
-from qfluentwidgets import PrimaryPushButton, Theme, setTheme
+from fluentqt import Button
 
 from bgsa.client.api import ApiError, BgsaApiClient
 from bgsa.client.credentials import DpapiCredentialStore
@@ -14,11 +15,13 @@ from bgsa.client.workbench import ProjectWorkspace, SubjectCredentialRequired
 
 def main() -> None:
     """Launch the BGSA desktop client or run the packaged smoke test."""
+    if QApplication.instance() is None:
+        fluentqt.prepare_high_dpi_application()
     application = QApplication.instance() or QApplication(sys.argv)
-    setTheme(Theme.LIGHT)
     apply_workbench_theme(application)
     if "--smoke-test" in sys.argv[1:]:
-        button = PrimaryPushButton("BGSA smoke test")
+        button = Button("BGSA smoke test")
+        button.setFluentStyle(Button.ButtonStyle.Accent)
         button.close()
         return
 

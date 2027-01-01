@@ -10,30 +10,31 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QLineEdit,
-    QMainWindow,
     QMessageBox,
-    QProgressBar,
-    QScrollArea,
-    QSizePolicy,
     QSplitter,
+    QStatusBar,
     QTabWidget,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import (
-    Action,
+from fluentqt import (
+    BackdropEffect,
+    Button,
+    Card,
     CheckBox,
     ComboBox,
-    DropDownPushButton,
-    FluentIcon,
+    DropDownButton,
+    FluentMenu,
+    Icons,
     LineEdit,
-    PrimaryPushButton,
-    PushButton,
-    RoundMenu,
+    ProgressBar,
+    ScrollView,
     TextEdit,
-    TogglePushButton,
+    ToggleButton,
+    Window,
 )
 
 from bgsa.client.api import ApiError
@@ -54,7 +55,7 @@ from bgsa.client.widgets import (
 from bgsa.client.workbench import ProjectWorkspace
 
 
-class WorkbenchWindow(QMainWindow):
+class WorkbenchWindow(Window):
     """Split-ledger client workbench combining AI configuration chat with live BOM and quotes."""
 
     specification_labels = dict(SPECIFICATION_LABELS)
@@ -83,10 +84,46 @@ class WorkbenchWindow(QMainWindow):
         self.setWindowTitle(f"BGSA 桌游配置助手 · v{CLIENT_VERSION} · {TEST_BUILD_LABEL}")
         self.setMinimumSize(1120, 700)
         self.resize(1380, 840)
+        self.setBackdropEffect(BackdropEffect.Solid)
+        self._configure_title_bar()
+        self._status_bar = QStatusBar(self)
         self._build_workspace()
         self._build_status_bar()
         self._connect_local_draft_signals()
         self._refresh_projects()
+
+    def _configure_title_bar(self) -> None:
+        """Render the window title inside the Fluent-Qt custom title bar."""
+        title_bar = self.titleBar()
+        title_host = QWidget(title_bar)
+        title_layout = QHBoxLayout(title_host)
+        title_layout.setContentsMargins(16, 0, 12, 0)
+        title_layout.setSpacing(8)
+        self.window_title_label = QLabel(self.windowTitle(), title_host)
+        self.window_title_label.setObjectName("MutedLabel")
+        title_layout.addWidget(self.window_title_label)
+        title_layout.addStretch(1)
+        title_bar.setContentWidget(title_host)
+
+    def statusBar(self) -> QStatusBar:
+        """Return the bottom status bar mounted inside the Fluent-Qt window."""
+        return self._status_bar
+
+    @staticmethod
+    def _make_button(
+        text: str,
+        parent: QWidget,
+        *,
+        accent: bool = False,
+        icon_glyph: str | None = None,
+    ) -> Button:
+        """Create a Fluent-Qt button with optional Accent style and Fluent icon glyph."""
+        button = Button(text, parent)
+        if accent:
+            button.setFluentStyle(Button.ButtonStyle.Accent)
+        if icon_glyph:
+            button.setIconGlyph(icon_glyph)
+        return button
 
     def _build_toolbar(self) -> QFrame:
         """Build the modern top header bar with Fluent project controls and compact subject menu."""
@@ -117,36 +154,38 @@ class WorkbenchWindow(QMainWindow):
         self.project_selector.currentIndexChanged.connect(self._select_project)
         layout.addWidget(self.project_selector)
 
-        self.create_button = PushButton(FluentIcon.ADD, "新建", self.top_bar)
+        self.create_button = self._make_button("新建", self.top_bar, icon_glyph=Icons.Add)
         self.create_button.clicked.connect(self._create_project)
         layout.addWidget(self.create_button)
 
-        self.project_info_button = TogglePushButton(FluentIcon.INFO, "项目信息", self.top_bar)
+        self.project_info_button = ToggleButton("项目信息", self.top_bar)
+        self.project_info_button.setIconGlyph(Icons.Info)
         self.project_info_button.setChecked(False)
         self.project_info_button.toggled.connect(self._toggle_project_drawer)
         layout.addWidget(self.project_info_button)
 
-        self.toolbar_undo_button = PushButton(FluentIcon.RETURN, "撤销", self.top_bar)
+        self.toolbar_undo_button = self._make_button("撤销", self.top_bar, icon_glyph=Icons.Undo)
         self.toolbar_undo_button.setEnabled(False)
         self.toolbar_undo_button.clicked.connect(self._undo_latest_change)
         layout.addWidget(self.toolbar_undo_button)
 
         layout.addStretch(1)
 
-        self.pending_operation_button = PushButton(FluentIcon.SYNC, "待确认", self.top_bar)
+        self.pending_operation_button = self._make_button(
+            "待确认", self.top_bar, icon_glyph=Icons.Sync
+        )
         self.pending_operation_button.setVisible(False)
         self.pending_operation_button.clicked.connect(self._recover_pending_operation)
         layout.addWidget(self.pending_operation_button)
 
-        self.subject_menu = RoundMenu(parent=self)
-        self.access_key_action = Action(FluentIcon.VPN, "输入访问密钥", self)
+        self.subject_menu = FluentMenu("", self)
+        self.access_key_action = self.subject_menu.addAction("输入访问密钥")
         self.access_key_action.triggered.connect(lambda: self._authorize_with_key())
-        self.switch_subject_action = Action(FluentIcon.PEOPLE, "切换访问主体", self)
+        self.switch_subject_action = self.subject_menu.addAction("切换访问主体")
         self.switch_subject_action.triggered.connect(self._switch_subject)
-        self.subject_menu.addAction(self.access_key_action)
-        self.subject_menu.addAction(self.switch_subject_action)
 
-        self.subject_menu_button = DropDownPushButton(FluentIcon.PEOPLE, "访问主体", self.top_bar)
+        self.subject_menu_button = DropDownButton("访问主体", self.top_bar)
+        self.subject_menu_button.setIconGlyph(Icons.People)
         self.subject_menu_button.setMaximumWidth(180)
         self.subject_menu_button.setMenu(self.subject_menu)
         layout.addWidget(self.subject_menu_button)
@@ -198,7 +237,8 @@ class WorkbenchWindow(QMainWindow):
         root.addWidget(self.main_splitter, 1)
 
         shell.addWidget(body, 1)
-        self.setCentralWidget(host)
+        shell.addWidget(self._status_bar)
+        self.setContentWidget(host)
 
     def _build_status_bar(self) -> None:
         """Populate permanent connection, service origin, version, and test-build badges."""
@@ -237,9 +277,9 @@ class WorkbenchWindow(QMainWindow):
         layout.addWidget(self.pages, 1)
         return container
 
-    def _build_quote_banner(self) -> QFrame:
+    def _build_quote_banner(self) -> Card:
         """Build the persistent header banner showing project identity, completeness, sets, and hero quote."""
-        self.quote_banner = QFrame(self)
+        self.quote_banner = Card(self)
         self.quote_banner.setObjectName("QuoteBanner")
         layout = QHBoxLayout(self.quote_banner)
         layout.setContentsMargins(14, 10, 14, 10)
@@ -267,11 +307,10 @@ class WorkbenchWindow(QMainWindow):
         self.completeness_label.setObjectName("MutedLabel")
         left_box.addWidget(self.completeness_label)
 
-        self.completeness_bar = QProgressBar(self.quote_banner)
+        self.completeness_bar = ProgressBar(self.quote_banner)
         self.completeness_bar.setObjectName("CompletenessBar")
         self.completeness_bar.setRange(0, 100)
         self.completeness_bar.setValue(0)
-        self.completeness_bar.setTextVisible(False)
         self.completeness_bar.setFixedWidth(220)
         left_box.addWidget(self.completeness_bar)
         layout.addLayout(left_box)
@@ -288,7 +327,7 @@ class WorkbenchWindow(QMainWindow):
         self.production_set_count_input = LineEdit(self.quote_banner)
         self.production_set_count_input.setPlaceholderText("正整数")
         self.production_set_count_input.setFixedWidth(92)
-        self.save_production_count_button = PushButton("应用套数", self.quote_banner)
+        self.save_production_count_button = self._make_button("应用套数", self.quote_banner)
         self.save_production_count_button.clicked.connect(self._save_production_count)
         count_row.addWidget(self.production_set_count_input)
         count_row.addWidget(self.save_production_count_button)
@@ -341,9 +380,9 @@ class WorkbenchWindow(QMainWindow):
             widget.currentTextChanged.connect(self._save_local_draft)
         self.exclude_from_quote_input.toggled.connect(self._save_local_draft)
 
-    def _build_project_drawer(self) -> QFrame:
+    def _build_project_drawer(self) -> Card:
         """Build the collapsible project metadata drawer keeping name and brief inputs mounted."""
-        self.project_drawer = QFrame(self)
+        self.project_drawer = Card(self)
         self.project_drawer.setObjectName("ProjectDrawer")
         layout = QVBoxLayout(self.project_drawer)
         layout.setContentsMargins(12, 10, 12, 10)
@@ -354,7 +393,9 @@ class WorkbenchWindow(QMainWindow):
         header.setSpacing(8)
         title = QLabel("项目信息", self.project_drawer)
         title.setObjectName("FieldLabel")
-        self.save_button = PrimaryPushButton("保存项目信息", self.project_drawer)
+        self.save_button = self._make_button(
+            "保存项目信息", self.project_drawer, accent=True
+        )
         self.save_button.clicked.connect(self._save_project)
         header.addWidget(title)
         header.addStretch(1)
@@ -384,9 +425,9 @@ class WorkbenchWindow(QMainWindow):
         self.project_drawer.setVisible(False)
         return self.project_drawer
 
-    def _build_chat_panel(self) -> QFrame:
+    def _build_chat_panel(self) -> Card:
         """Build the left-core AI configuration chat panel with pinned constraints and privacy strip."""
-        panel = QFrame(self)
+        panel = Card(self)
         panel.setObjectName("PanelCard")
         panel.setMinimumWidth(380)
         layout = QVBoxLayout(panel)
@@ -427,7 +468,7 @@ class WorkbenchWindow(QMainWindow):
         privacy_layout.addWidget(self.chat_privacy_acknowledgement)
         layout.addWidget(self.privacy_strip)
 
-        self.chat_history = TextEdit(panel)
+        self.chat_history = QTextEdit(panel)
         self.chat_history.setObjectName("ChatTranscript")
         self.chat_history.setReadOnly(True)
         self.chat_history.document().setDocumentMargin(6)
@@ -438,8 +479,12 @@ class WorkbenchWindow(QMainWindow):
         compose_row.setSpacing(8)
         self.chat_input = TextEdit(panel)
         self.chat_input.setPlaceholderText("描述要补充或修改的配件信息")
+        self.chat_input.setMinimumHeight(64)
         self.chat_input.setMaximumHeight(96)
-        self.send_chat_button = PrimaryPushButton("发送", panel)
+        self.send_chat_button = self._make_button(
+            "发送", panel, accent=True, icon_glyph=Icons.Send
+        )
+        self.send_chat_button.setFixedHeight(34)
         self.send_chat_button.clicked.connect(self._send_chat_message)
         compose_row.addWidget(self.chat_input, 1)
         compose_row.addWidget(self.send_chat_button, alignment=Qt.AlignmentFlag.AlignBottom)
@@ -457,9 +502,9 @@ class WorkbenchWindow(QMainWindow):
         action_bar = QHBoxLayout()
         action_bar.setContentsMargins(0, 0, 0, 0)
         action_bar.setSpacing(8)
-        self.preview_quote_button = PrimaryPushButton("预览报价", page)
+        self.preview_quote_button = self._make_button("预览报价", page, accent=True)
         self.preview_quote_button.clicked.connect(self._preview_quote)
-        self.confirm_quote_button = PushButton("保存本次报价", page)
+        self.confirm_quote_button = self._make_button("保存本次报价", page)
         self.confirm_quote_button.clicked.connect(self._confirm_quote)
         self.confirm_quote_button.setEnabled(False)
         action_bar.addWidget(self.preview_quote_button)
@@ -513,7 +558,7 @@ class WorkbenchWindow(QMainWindow):
 
     def _build_quote_options_page(self) -> QWidget:
         """Build the three-option quote comparison and hard-constraints ledger tab."""
-        scroll_area = QScrollArea(self)
+        scroll_area = ScrollView(self)
         scroll_area.setObjectName("CleanScroll")
         scroll_area.setWidgetResizable(True)
         page = QWidget(scroll_area)
@@ -529,11 +574,11 @@ class WorkbenchWindow(QMainWindow):
         self.option_budget_input = LineEdit(page)
         self.option_budget_input.setPlaceholderText("可留空，如 12000.00")
         self.option_budget_input.setFixedWidth(140)
-        self.preview_options_button = PrimaryPushButton("生成三档对比", page)
+        self.preview_options_button = self._make_button("生成三档对比", page, accent=True)
         self.preview_options_button.clicked.connect(self._preview_quote_options)
         self.accept_budget_conflict_checkbox = CheckBox("确认超预算应用", page)
         self.accept_budget_conflict_checkbox.setEnabled(False)
-        self.apply_quote_option_button = PushButton("应用所选方案", page)
+        self.apply_quote_option_button = self._make_button("应用所选方案", page)
         self.apply_quote_option_button.clicked.connect(self._apply_selected_quote_option)
         self.apply_quote_option_button.setEnabled(False)
         action_bar.addWidget(budget_label)
@@ -616,9 +661,11 @@ class WorkbenchWindow(QMainWindow):
         bom_title.setObjectName("PanelTitle")
         self.bom_count_label = QLabel("0 项", top_section)
         self.bom_count_label.setObjectName("MutedLabel")
-        self.reload_bom_button = PushButton("刷新", top_section)
+        self.reload_bom_button = self._make_button("刷新", top_section, icon_glyph=Icons.Refresh)
         self.reload_bom_button.clicked.connect(self._reload_bom)
-        self.add_component_button = PushButton("新增条目", top_section)
+        self.add_component_button = self._make_button(
+            "新增条目", top_section, icon_glyph=Icons.Add
+        )
         self.add_component_button.clicked.connect(self._create_component)
         top_header.addWidget(bom_title)
         top_header.addWidget(self.bom_count_label)
@@ -643,7 +690,7 @@ class WorkbenchWindow(QMainWindow):
         self.bom_table.itemSelectionChanged.connect(self._load_selected_component)
         top_layout.addWidget(self.bom_table, 1)
 
-        inspector_scroll = QScrollArea(bom_splitter)
+        inspector_scroll = ScrollView(bom_splitter)
         inspector_scroll.setObjectName("CleanScroll")
         inspector_scroll.setWidgetResizable(True)
         inspector = QWidget(inspector_scroll)
@@ -656,9 +703,9 @@ class WorkbenchWindow(QMainWindow):
         inspector_header.setSpacing(8)
         inspector_title = QLabel("条目规格", inspector)
         inspector_title.setObjectName("PanelTitle")
-        self.save_component_button = PrimaryPushButton("保存条目", inspector)
+        self.save_component_button = self._make_button("保存条目", inspector, accent=True)
         self.save_component_button.clicked.connect(self._save_component)
-        self.remove_component_button = PushButton("移除条目", inspector)
+        self.remove_component_button = self._make_button("移除条目", inspector)
         self.remove_component_button.clicked.connect(self._remove_component)
         inspector_header.addWidget(inspector_title)
         inspector_header.addStretch(1)
@@ -726,8 +773,7 @@ class WorkbenchWindow(QMainWindow):
         self.spec_editor.specs_changed.connect(self._on_structured_specs_changed)
         inspector_layout.addWidget(self.spec_editor)
 
-        self.advanced_spec_toggle_button = PushButton("高级规格 JSON", inspector)
-        self.advanced_spec_toggle_button.setCheckable(True)
+        self.advanced_spec_toggle_button = ToggleButton("高级规格 JSON", inspector)
         self.advanced_spec_toggle_button.setChecked(False)
         self.advanced_spec_toggle_button.toggled.connect(self._toggle_advanced_spec_editor)
         inspector_layout.addWidget(
@@ -777,7 +823,9 @@ class WorkbenchWindow(QMainWindow):
         header.setSpacing(8)
         title = QLabel("配置变更记录", page)
         title.setObjectName("PanelTitle")
-        self.undo_change_button = PushButton("撤销所选变更", page)
+        self.undo_change_button = self._make_button(
+            "撤销所选变更", page, icon_glyph=Icons.Undo
+        )
         self.undo_change_button.clicked.connect(self._undo_selected_change)
         header.addWidget(title)
         header.addStretch(1)

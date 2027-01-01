@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from qfluentwidgets import LineEdit
+from fluentqt import Card, LineEdit
 
 from bgsa.client.theme import PALETTE
 
@@ -225,7 +225,7 @@ def _has_spec_value(value: Any) -> bool:
     return True
 
 
-class ConstraintsStripWidget(QFrame):
+class ConstraintsStripWidget(Card):
     """Pinned header strip above chat displaying production set count and locked hard constraints."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -344,7 +344,7 @@ def _format_quote_option_summary(changes: list[dict[str, Any]], difference_fen: 
     return "与标准型总价相同"
 
 
-class QuoteOptionCardWidget(QFrame):
+class QuoteOptionCardWidget(Card):
     """Single clickable quote option card displaying price, budget status, summary, and spec diffs."""
 
     clicked = Signal(str)
