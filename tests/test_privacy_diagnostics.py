@@ -347,7 +347,7 @@ class PrivacyModel:
                     }
                 ],
             )
-        return AIMessage(content='{"version":1,"type":"committed"}')
+        return AIMessage(content='{"version":2,"type":"committed"}')
 
 
 def write_headers(operation_id: str, step_id: str) -> dict[str, str]:

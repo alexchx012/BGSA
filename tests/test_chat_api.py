@@ -7,13 +7,14 @@ from langchain_core.messages import AIMessage
 
 from bgsa.server.app import create_app
 from bgsa.server.database import SubjectAccess
-from bgsa.server.chat import TOOL_SCHEMAS
+from bgsa.server.chat import RESPONSE_CONTRACT_VERSION, TOOL_SCHEMAS
 
 
 class ScriptedModel:
     def __init__(self, responses):
         self.responses = iter(responses)
         self.call_count = 0
+        self.messages = []
 
     def bind_tools(self, tools, tool_choice, parallel_tool_calls):
         assert tool_choice == "auto"
@@ -23,6 +24,7 @@ class ScriptedModel:
 
     def invoke(self, messages):
         self.call_count += 1
+        self.messages.append(list(messages))
         response = next(self.responses)
         return with_explicit_sources(response)
 
@@ -54,10 +56,12 @@ def with_explicit_sources(response):
     return AIMessage(content=response.content, tool_calls=calls) if calls else response
 
 
-def final(kind, *fields):
-    body = {"version": 1, "type": kind}
+def final(kind, *fields, answer=None):
+    body = {"version": RESPONSE_CONTRACT_VERSION, "type": kind}
     if fields:
         body["fields"] = list(fields)
+    if answer is not None:
+        body["answer"] = answer
     return AIMessage(content=json.dumps(body))
 
 
@@ -69,7 +73,7 @@ def final(kind, *fields):
     [{"type":"text","text":'{"version":1,"type":"failure"}'}],
 ])
 def test_untrusted_final_cannot_create_business_facts(tmp_path, content):
-    model = ScriptedModel([AIMessage(content=content)])
+    model = ScriptedModel([AIMessage(content=content)] * 3)
     app = create_app(f"sqlite:///{tmp_path / 'final.db'}", trial_mode=True, chat_model_factory=lambda: model)
     with TestClient(app) as client:
         headers, project = create_project(client)
@@ -86,7 +90,7 @@ def test_untrusted_final_cannot_create_business_facts(tmp_path, content):
 
 
 def test_result_response_type_is_in_the_finite_contract(tmp_path):
-    model = ScriptedModel([final("result")])
+    model = ScriptedModel([final("result", answer="你好！你想从哪部分开始整理这套桌游？")])
     app = create_app(
         f"sqlite:///{tmp_path / 'result-response-type.db'}",
         trial_mode=True,
@@ -104,6 +108,90 @@ def test_result_response_type_is_in_the_finite_contract(tmp_path):
     assert response.status_code == 200
     assert response.json()["response"]["type"] == "result"
     assert response.json()["failed"] is False
+    assert response.json()["answer"] == "你好！你想从哪部分开始整理这套桌游？"
+    assert response.json()["tool_steps"] == []
+
+
+def test_invalid_final_response_is_retried_with_schema_guidance(tmp_path):
+    model = ScriptedModel([
+        final("result"),
+        final("result", answer="你好！你想先聊桌游主题还是配件清单？"),
+    ])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-invalid-final-retry.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "你好"},
+        )
+        history = client.get(f"/projects/{project_id}/chat", headers=headers).json()
+
+    assert response.status_code == 200
+    assert model.call_count == 2
+    assert response.json()["answer"] == "你好！你想先聊桌游主题还是配件清单？"
+    assert response.json()["response"]["model_metrics"]["model_outputs"] == 2
+    assert any(
+        "上一条回复不符合响应 schema" in getattr(message, "content", "")
+        for message in model.messages[1]
+    )
+    assert history[-1]["content"] == "你好！你想先聊桌游主题还是配件清单？"
+
+
+def test_unverified_final_type_is_retried_against_tool_results(tmp_path):
+    model = ScriptedModel([
+        final("committed"),
+        final("result", answer="你好！你想先聊桌游主题还是配件清单？"),
+    ])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-unverified-final-retry.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "你好"},
+        )
+
+    assert response.status_code == 200
+    assert model.call_count == 2
+    assert response.json()["answer"] == "你好！你想先聊桌游主题还是配件清单？"
+    assert any(
+        "声明的结果与本轮已执行的工具结果不一致" in getattr(message, "content", "")
+        for message in model.messages[1]
+    )
+
+
+def test_invalid_final_response_fails_after_three_model_attempts(tmp_path):
+    model = ScriptedModel([AIMessage(content="不是 JSON")] * 3)
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-invalid-final-exhausted.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "我做一套桌游"},
+        )
+
+    assert response.status_code == 502
+    assert model.call_count == 3
+    assert response.json()["error_code"] == "invalid_response_envelope"
+    assert response.json()["retryable"] is True
+    assert "重新发送消息" in response.json()["next_action"]
 
 
 def test_prompt_injection_text_stays_inside_untrusted_context(tmp_path):
@@ -680,7 +768,7 @@ def test_committed_write_marks_persisted_quote_stale(tmp_path):
 
 
 def test_chat_marks_previously_stale_quote_in_response(tmp_path):
-    model = ScriptedModel([final("result")])
+    model = ScriptedModel([final("result", answer="已收到。")])
     app = create_app(
         f"sqlite:///{tmp_path / 'stale-quote-before-chat.db'}",
         trial_mode=True,
@@ -1093,7 +1181,7 @@ def test_tool_operation_can_be_repaired_on_third_attempt(tmp_path):
 
 
 def test_empty_model_response_is_a_structured_failure(tmp_path):
-    model = ScriptedModel([AIMessage(content="")])
+    model = ScriptedModel([AIMessage(content="")] * 3)
     app = create_app(
         f"sqlite:///{tmp_path / 'chat-empty-response.db'}",
         trial_mode=True,

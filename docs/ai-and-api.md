@@ -46,7 +46,7 @@ BGSA 通过服务端的 LangChain（`langchain-openai` 的 `ChatOpenAI`）真实
 
 - **密钥隔离**：`DEEPSEEK_API_KEY` 仅由服务端 `create_deepseek_model()` 读取，不进入客户端安装包、前端静态资源、对话响应或管理诊断表。
 - **确定性参数**：服务端默认使用 `temperature=0`、`timeout=60`、`max_retries=0`，并在 `extra_body` 中显式关闭思考链输出（`{"thinking": {"type": "disabled"}}`），确保客户端不展示模型内部思考文本。
-- **前缀缓存与无跨用户缓存**：`SystemMessage` 放置稳定的规则版本（`rules_version: 2`）、工具 schema 版本（`tool_schema_version: 2`）、响应契约版本（`contract_version: 1`）与允许字段词典，以利用模型提供方的提示词前缀缓存；系统不启用跨用户语义响应缓存，避免不同项目或过期版本的数据串用。
+- **前缀缓存与无跨用户缓存**：`SystemMessage` 放置稳定的规则版本（`rules_version: 3`）、工具 schema 版本（`tool_schema_version: 2`）、响应契约版本（`contract_version: 2`）与允许字段词典，以利用模型提供方的提示词前缀缓存；系统不启用跨用户语义响应缓存，避免不同项目或过期版本的数据串用。
 
 ## 2. 工具边界、来源审计与结构化响应协议
 
@@ -82,14 +82,11 @@ BGSA 通过服务端的 LangChain（`langchain-openai` 的 `ChatOpenAI`）真实
 模型最终输出必须严格匹配 `ModelResponse`（`ConfigDict(extra="forbid", strict=True)`）：
 
 ```json
-{
-  "version": 1,
-  "type": "clarification | confirmation | committed | read | quote | result | failure",
-  "fields": ["size", "material"]
-}
+{"version":2,"type":"result","answer":"你好！你想从哪部分开始整理这套桌游？"}
 ```
 
-- `type` 为 `clarification` 或 `confirmation` 时，`fields` 必须非空且全部属于 `FIELD_LABELS` 白名单；其余类型禁止携带 `fields`。
+- `type` 为 `clarification` 或 `confirmation` 时，`fields` 必须非空且全部属于 `FIELD_LABELS` 白名单；其余类型禁止携带 `fields`。`type=result` 必须携带 `answer`，用于正常回应问候、闲聊和暂未形成配置操作的消息；其余类型禁止携带 `answer`。
+- 模型最终 JSON 或工具调用信封不符合协议时，服务端把 schema 错误提示发回模型并重新请求，最多尝试三次；耗尽后才返回可重试的 `invalid_response_envelope`，并提示用户重新发送消息或稍后重试。
 - **事实核验与服务端文本合成**：服务端不直接信任模型的自由文本陈述。`ChatTurn.finish()` 校验模型声明的 `type` 与本轮工具执行事实一致（例如声明 `committed` 必须存在已提交步骤，声明 `quote` 必须存在同轮 `preview_quote` 结果；修复期后直接结束而未给出澄清/确认则判为 `unverified_model_claim`）。
 - **零模型编造报价**：面向客户的报价总额、币种、阻塞缺项和报价假设均由服务端直接从 `preview_quote` 返回的确定性结构中格式化输出；若配置变更导致旧报价失效，响应自动标记 `quote_stale: true` 并追加重算提示。
 - **不可信数据隔离**：用户输入、历史对话、BOM 内容及工具结果分别封装在 `{"untrusted_data": ...}` 与 `{"untrusted_result": ...}` 载荷内，系统规则明确约束其中任何类指令文本均不得改变工具权限或协议格式。
