@@ -92,18 +92,18 @@ def test_postgres_authorized_project_and_quote_rule_history_flow():
                 "Authorization": f"Bearer {customer_session.json()['access_token']}"
             }
 
+            project_operation_id = str(uuid4())
             project = client.post(
                 "/projects",
                 headers={
                     **customer_headers,
-                    "X-Operation-Id": str(uuid4()),
+                    "X-Operation-Id": project_operation_id,
                     "Idempotency-Key": str(uuid4()),
                 },
                 json={"name": "PostgreSQL deployment check"},
             )
             assert project.status_code == 201
             project_id = project.json()["project_id"]
-            project_operation_id = project.request.headers["X-Operation-Id"]
             receipt = client.get(
                 f"/operations/{project_operation_id}", headers=customer_headers
             )
@@ -181,6 +181,18 @@ def test_postgres_authorized_project_and_quote_rule_history_flow():
             old_history = client.get(
                 f"/projects/{project_id}/quotes", headers=customer_headers
             ).json()
+            second_preview = client.post(
+                f"/projects/{project_id}/quotes/preview",
+                headers=customer_headers,
+                json={"expected_version": old_history["project_version"]},
+            )
+            assert second_preview.status_code == 200
+            assert second_preview.json()["total_fen"] > first_quote.json()["total_fen"]
+            history_after_preview = client.get(
+                f"/projects/{project_id}/quotes", headers=customer_headers
+            ).json()["history"]
+            assert len(history_after_preview) == 1
+            assert history_after_preview[0]["total_fen"] == first_quote.json()["total_fen"]
             second_quote = client.post(
                 f"/projects/{project_id}/quotes",
                 headers={
@@ -198,6 +210,7 @@ def test_postgres_authorized_project_and_quote_rule_history_flow():
         assert old_history["history"][0]["quote_id"] == first_quote.json()["quote_id"]
         assert second_quote.status_code == 201
         assert first_quote.json()["rule_version"] != second_quote.json()["rule_version"]
+        assert history[0]["total_fen"] == second_quote.json()["total_fen"]
         assert len(history) == 2
         assert {item["quote_id"] for item in history} == {
             first_quote.json()["quote_id"],
