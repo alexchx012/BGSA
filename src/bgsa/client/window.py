@@ -36,24 +36,18 @@ from bgsa.client.api import ApiError
 from bgsa.client.settings import CLIENT_VERSION, SERVICE_URL, TEST_BUILD_LABEL
 from bgsa.client.widgets import (
     ConstraintsStripWidget,
+    QuoteOptionCardsRowWidget,
     SPECIFICATION_LABELS,
     StructuredSpecEditor,
-    TierCardsRowWidget,
     compute_bom_completeness,
     format_chat_transcript_html,
+    format_money_fen,
+    format_price_delta_fen,
     format_specifications_summary,
     format_timestamp_short,
+    repolish,
 )
 from bgsa.client.workbench import ProjectWorkspace
-
-
-def _repolish(widget: QWidget) -> None:
-    """Re-evaluate dynamic QSS selector properties on a Qt widget."""
-    style = widget.style()
-    if style is not None:
-        style.unpolish(widget)
-        style.polish(widget)
-    widget.update()
 
 
 class WorkbenchWindow(QMainWindow):
@@ -70,6 +64,9 @@ class WorkbenchWindow(QMainWindow):
         "规则书": "rulebook",
         "其他配件": "other",
     }
+    category_key_to_label = {
+        value: label for label, value in category_labels.items()
+    }
 
     def __init__(self, workspace: ProjectWorkspace):
         """Build the split-ledger window chrome, panes, and load initial workspace state."""
@@ -83,7 +80,7 @@ class WorkbenchWindow(QMainWindow):
         self.setMinimumSize(1120, 700)
         self.resize(1380, 840)
         self._build_toolbar()
-        self._build_pages()
+        self._build_workspace()
         self._build_status_bar()
         self._connect_local_draft_signals()
         self._refresh_projects()
@@ -123,6 +120,11 @@ class WorkbenchWindow(QMainWindow):
         self.project_info_button.toggled.connect(self._toggle_project_drawer)
         toolbar.addWidget(self.project_info_button)
 
+        self.toolbar_undo_button = PushButton("撤销", self)
+        self.toolbar_undo_button.setEnabled(False)
+        self.toolbar_undo_button.clicked.connect(self._undo_latest_change)
+        toolbar.addWidget(self.toolbar_undo_button)
+
         spacer = QWidget(self)
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
@@ -139,7 +141,7 @@ class WorkbenchWindow(QMainWindow):
         self.switch_subject_button.clicked.connect(self._switch_subject)
         toolbar.addWidget(self.switch_subject_button)
 
-    def _build_pages(self) -> None:
+    def _build_workspace(self) -> None:
         """Assemble the contextual alert bar and the horizontal split-ledger workspace."""
         host = QWidget(self)
         root = QVBoxLayout(host)
@@ -161,7 +163,7 @@ class WorkbenchWindow(QMainWindow):
 
         self.main_splitter = QSplitter(Qt.Orientation.Horizontal, host)
         self.main_splitter.setChildrenCollapsible(False)
-        self.main_splitter.addWidget(self._build_chat_page())
+        self.main_splitter.addWidget(self._build_chat_panel())
         self.main_splitter.addWidget(self._build_right_ledger())
         self.main_splitter.setStretchFactor(0, 42)
         self.main_splitter.setStretchFactor(1, 58)
@@ -196,7 +198,7 @@ class WorkbenchWindow(QMainWindow):
         layout.setSpacing(8)
 
         layout.addWidget(self._build_quote_banner())
-        layout.addWidget(self._build_project_page())
+        layout.addWidget(self._build_project_drawer())
 
         self.pages = QTabWidget(container)
         self.pages.setObjectName("LedgerTabs")
@@ -311,7 +313,7 @@ class WorkbenchWindow(QMainWindow):
             widget.currentTextChanged.connect(self._save_local_draft)
         self.exclude_from_quote_input.toggled.connect(self._save_local_draft)
 
-    def _build_project_page(self) -> QFrame:
+    def _build_project_drawer(self) -> QFrame:
         """Build the collapsible project metadata drawer keeping name and brief inputs mounted."""
         self.project_drawer = QFrame(self)
         self.project_drawer.setObjectName("ProjectDrawer")
@@ -354,7 +356,7 @@ class WorkbenchWindow(QMainWindow):
         self.project_drawer.setVisible(False)
         return self.project_drawer
 
-    def _build_chat_page(self) -> QFrame:
+    def _build_chat_panel(self) -> QFrame:
         """Build the left-core AI configuration chat panel with pinned constraints and privacy strip."""
         panel = QFrame(self)
         panel.setObjectName("PanelCard")
@@ -368,11 +370,11 @@ class WorkbenchWindow(QMainWindow):
         header.setSpacing(8)
         title = QLabel("AI 配置对话", panel)
         title.setObjectName("PanelTitle")
-        rounds_tag = QLabel("≤5 轮工具", panel)
-        rounds_tag.setObjectName("VersionTag")
+        self.rounds_tag = QLabel("≤5 轮工具", panel)
+        self.rounds_tag.setObjectName("MetaTag")
         header.addWidget(title)
         header.addStretch(1)
-        header.addWidget(rounds_tag)
+        header.addWidget(self.rounds_tag)
         layout.addLayout(header)
 
         self.constraints_strip = ConstraintsStripWidget(panel)
@@ -448,9 +450,6 @@ class WorkbenchWindow(QMainWindow):
         self.quote_history_table.setHorizontalHeaderLabels(
             ["报价时间", "整批总价", "平均单套价", "状态"]
         )
-        self.quote_history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.quote_history_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.quote_history_table.setAlternatingRowColors(True)
         self._configure_ledger_table(self.quote_history_table)
         self.quote_history_table.horizontalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.Stretch
@@ -475,9 +474,6 @@ class WorkbenchWindow(QMainWindow):
                 "报价假设",
             ]
         )
-        self.quote_detail_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.quote_detail_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.quote_detail_table.setAlternatingRowColors(True)
         self._configure_ledger_table(self.quote_detail_table)
         detail_header = self.quote_detail_table.horizontalHeader()
         detail_header.setStretchLastSection(False)
@@ -491,7 +487,7 @@ class WorkbenchWindow(QMainWindow):
         return page
 
     def _build_quote_options_page(self) -> QWidget:
-        """Build the three-tier quote option comparison and hard-constraints ledger tab."""
+        """Build the three-option quote comparison and hard-constraints ledger tab."""
         scroll_area = QScrollArea(self)
         scroll_area.setObjectName("CleanScroll")
         scroll_area.setWidgetResizable(True)
@@ -523,17 +519,14 @@ class WorkbenchWindow(QMainWindow):
         action_bar.addStretch(1)
         layout.addLayout(action_bar)
 
-        self.tier_cards = TierCardsRowWidget(page)
-        self.tier_cards.tier_selected.connect(self._select_quote_option_by_level)
-        layout.addWidget(self.tier_cards)
+        self.quote_option_cards = QuoteOptionCardsRowWidget(page)
+        self.quote_option_cards.option_selected.connect(self._select_quote_option_by_level)
+        layout.addWidget(self.quote_option_cards)
 
         self.quote_options_table = QTableWidget(0, 6, page)
         self.quote_options_table.setHorizontalHeaderLabels(
             ["方案", "平均单套价", "整批总价", "相对标准差额", "差价说明", "预算"]
         )
-        self.quote_options_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.quote_options_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.quote_options_table.setAlternatingRowColors(True)
         self._configure_ledger_table(self.quote_options_table)
         options_header = self.quote_options_table.horizontalHeader()
         options_header.setStretchLastSection(False)
@@ -547,7 +540,7 @@ class WorkbenchWindow(QMainWindow):
         self.quote_option_details = TextEdit(page)
         self.quote_option_details.setReadOnly(True)
         self.quote_option_details.setPlaceholderText("选择方案查看规格差异与说明")
-        self.quote_option_details.setMaximumHeight(96)
+        self.quote_option_details.setMaximumHeight(112)
         layout.addWidget(self.quote_option_details)
 
         constraints_title = QLabel("硬性约束", page)
@@ -560,9 +553,7 @@ class WorkbenchWindow(QMainWindow):
         )
         self.option_constraints_table.setColumnHidden(0, True)
         self.option_constraints_table.setMinimumHeight(140)
-        self.option_constraints_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.option_constraints_table.setAlternatingRowColors(True)
-        self._configure_ledger_table(self.option_constraints_table)
+        self._configure_ledger_table(self.option_constraints_table, select_rows=False)
         constraints_header = self.option_constraints_table.horizontalHeader()
         constraints_header.setStretchLastSection(False)
         for column in (2, 4):
@@ -616,9 +607,6 @@ class WorkbenchWindow(QMainWindow):
             ["条目标识", "配件类别", "配件名称", "规格", "单套数量", "总数量", "计价状态"]
         )
         self.bom_table.setColumnHidden(0, True)
-        self.bom_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.bom_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.bom_table.setAlternatingRowColors(True)
         self._configure_ledger_table(self.bom_table)
         bom_header = self.bom_table.horizontalHeader()
         bom_header.setStretchLastSection(False)
@@ -775,9 +763,6 @@ class WorkbenchWindow(QMainWindow):
         self.changes_table.setHorizontalHeaderLabels(
             ["版本", "时间", "字段前后值", "撤销来源"]
         )
-        self.changes_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.changes_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.changes_table.setAlternatingRowColors(True)
         self._configure_ledger_table(self.changes_table)
         changes_header = self.changes_table.horizontalHeader()
         changes_header.setStretchLastSection(False)
@@ -788,8 +773,12 @@ class WorkbenchWindow(QMainWindow):
         return page
 
     @staticmethod
-    def _configure_ledger_table(table: QTableWidget) -> None:
+    def _configure_ledger_table(table: QTableWidget, select_rows: bool = True) -> None:
         """Apply shared press-proof ledger defaults to a table widget."""
+        table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        if select_rows:
+            table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        table.setAlternatingRowColors(True)
         table.verticalHeader().setVisible(False)
         table.verticalHeader().setDefaultSectionSize(32)
         table.setShowGrid(True)
@@ -848,7 +837,7 @@ class WorkbenchWindow(QMainWindow):
     def _on_privacy_acknowledged(self, checked: bool) -> None:
         """Collapse or expand the privacy notice text when the user toggles acknowledgement."""
         self.privacy_strip.setProperty("acknowledged", "true" if checked else "false")
-        _repolish(self.privacy_strip)
+        repolish(self.privacy_strip)
         self.chat_privacy_notice.setVisible(not checked)
 
     def _update_banner_header(self) -> None:
@@ -861,16 +850,36 @@ class WorkbenchWindow(QMainWindow):
             self.project_title_label.setText(project.get("name", "未命名项目"))
             self.version_tag_label.setText(f"v{project.get('version', 0)}")
 
-        percent, confirmed_count, missing_count = compute_bom_completeness(
+        completeness = compute_bom_completeness(
             self.workspace.bom, self.workspace.quote_state
         )
-        self.completeness_bar.setValue(percent)
-        if missing_count > 0:
-            self.completeness_label.setText(f"配置完整度 {percent}% · 待补齐 {missing_count} 项")
-        elif confirmed_count == 0:
+        self.completeness_bar.setValue(completeness.percent)
+        if completeness.missing_count > 0:
+            self.completeness_label.setText(
+                f"配置完整度 {completeness.percent}% · 待补齐 {completeness.missing_count} 项"
+            )
+        elif completeness.confirmed_count == 0:
             self.completeness_label.setText("配置完整度 0% · 待添加配件")
         else:
-            self.completeness_label.setText(f"配置完整度 {percent}% · 关键规格已齐")
+            self.completeness_label.setText(
+                f"配置完整度 {completeness.percent}% · 关键规格已齐"
+            )
+
+    def _is_writable(self) -> bool:
+        """Return whether server write operations are currently allowed."""
+        return not self.workspace.offline and self.workspace.write_block_reason is None
+
+    def _update_toolbar_undo_state(self) -> None:
+        """Enable quick toolbar undo when writes are permitted and change history is non-empty."""
+        self.toolbar_undo_button.setEnabled(
+            self._is_writable() and self.changes_table.rowCount() > 0
+        )
+
+    def _refresh_ledger_views(self) -> None:
+        """Reload BOM, change history, and quotes together with a single banner refresh."""
+        self._show_bom(self.workspace.bom)
+        self._refresh_changes()
+        self._show_quotes()
 
     def _update_connection_chrome(self) -> None:
         """Refresh the contextual alert bar, connection badge, and pending-operation counter."""
@@ -903,7 +912,7 @@ class WorkbenchWindow(QMainWindow):
             self.connection_badge.setProperty("state", "warning")
         elif self.workspace.write_block_reason == "subject_session_revoked":
             self.connection_status_label.setText(
-                "当前访问会话已失效，所有写入已暂停。请重新授权后继续。"
+                "当前访问主体会话已失效，所有写入已暂停。请重新授权后继续。"
             )
             self.alert_bar.setProperty("severity", "danger")
             self.alert_bar.setVisible(True)
@@ -923,8 +932,8 @@ class WorkbenchWindow(QMainWindow):
             self.connection_badge.setText("已连接")
             self.connection_badge.setProperty("state", "ok")
 
-        _repolish(self.alert_bar)
-        _repolish(self.connection_badge)
+        repolish(self.alert_bar)
+        repolish(self.connection_badge)
 
     def _refresh_projects(self) -> None:
         """Reload project selector, toolbar permissions, and all ledger views from workspace state."""
@@ -952,7 +961,7 @@ class WorkbenchWindow(QMainWindow):
         self.project_selector.setCurrentIndex(selected_index)
         self.project_selector.blockSignals(False)
 
-        writable = not self.workspace.offline and self.workspace.write_block_reason is None
+        writable = self._is_writable()
         has_project = self.workspace.current_project is not None
         self.save_button.setEnabled(has_project and writable)
         self.preview_quote_button.setEnabled(has_project and writable)
@@ -969,10 +978,8 @@ class WorkbenchWindow(QMainWindow):
         self._update_connection_chrome()
         if self.workspace.quote_options is None:
             self._clear_quote_options_view()
-        self._show_bom(self.workspace.bom)
+        self._refresh_ledger_views()
         self._show_chat()
-        self._refresh_changes()
-        self._show_quotes()
         if self.workspace.current_project:
             self._show_project(self.workspace.current_project)
         else:
@@ -980,7 +987,6 @@ class WorkbenchWindow(QMainWindow):
             self.brief_input.clear()
             self.chat_input.clear()
             self.local_draft_label.setText("未选择项目")
-        self._update_banner_header()
         self._loading_form = previous_loading_state
 
     def _select_project(self, index: int) -> None:
@@ -997,13 +1003,10 @@ class WorkbenchWindow(QMainWindow):
         self._loading_form = True
         try:
             self._clear_quote_options_view()
-            self._show_bom(self.workspace.bom)
+            self._refresh_ledger_views()
             self._show_chat()
-            self._refresh_changes()
-            self._show_quotes()
             self._show_project(project)
-            self._update_banner_header()
-            writable = not self.workspace.offline and self.workspace.write_block_reason is None
+            writable = self._is_writable()
             self.save_button.setEnabled(writable)
             self.preview_quote_button.setEnabled(writable)
             self.preview_options_button.setEnabled(writable)
@@ -1040,8 +1043,6 @@ class WorkbenchWindow(QMainWindow):
         ):
             return
         self._refresh_projects()
-        self._refresh_changes()
-        self._show_quotes()
 
     def _reload_bom(self) -> None:
         """Reload the authoritative BOM from the server and refresh dependent views."""
@@ -1052,7 +1053,6 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_bom(self.workspace.bom)
         self._show_quotes()
-        self._update_banner_header()
         self.statusBar().showMessage("配件清单已从服务端重新加载")
 
     def _send_chat_message(self) -> None:
@@ -1071,8 +1071,6 @@ class WorkbenchWindow(QMainWindow):
             return
         self.chat_input.clear()
         self._refresh_projects()
-        self._show_chat()
-        self._show_project(self.workspace.current_project)
         tool_count = len(result.get("tool_steps", []))
         if result.get("failed"):
             self.statusBar().showMessage("AI 服务未完成，消息和已提交变更已保存")
@@ -1105,10 +1103,7 @@ class WorkbenchWindow(QMainWindow):
             "生产套数及配件总数量已保存到服务端",
         ):
             return
-        self._show_bom(self.workspace.bom)
-        self._refresh_changes()
-        self._show_quotes()
-        self._update_banner_header()
+        self._refresh_ledger_views()
         self.workspace.clear_draft_field("production_set_count")
 
     def _create_component(self) -> None:
@@ -1124,10 +1119,7 @@ class WorkbenchWindow(QMainWindow):
             "配件条目已保存到服务端",
         ):
             return
-        self._show_bom(self.workspace.bom)
-        self._refresh_changes()
-        self._show_quotes()
-        self._update_banner_header()
+        self._refresh_ledger_views()
         self.workspace.clear_draft_field("component")
 
     def _save_component(self) -> None:
@@ -1156,10 +1148,7 @@ class WorkbenchWindow(QMainWindow):
             "所选配件条目已保存到服务端",
         ):
             return
-        self._show_bom(self.workspace.bom)
-        self._refresh_changes()
-        self._show_quotes()
-        self._update_banner_header()
+        self._refresh_ledger_views()
         self.workspace.clear_draft_field("component")
 
     def _remove_component(self) -> None:
@@ -1174,10 +1163,7 @@ class WorkbenchWindow(QMainWindow):
             "所选配件条目已明确移除",
         ):
             return
-        self._show_bom(self.workspace.bom)
-        self._refresh_changes()
-        self._show_quotes()
-        self._update_banner_header()
+        self._refresh_ledger_views()
         self.workspace.clear_draft_field("component")
 
     def _preview_quote(self) -> None:
@@ -1200,9 +1186,9 @@ class WorkbenchWindow(QMainWindow):
             "报价预览 · 未保存 · "
             f"{'部分报价' if preview.get('is_partial') else '完整报价'}"
         )
-        self.price_hero_label.setText(f"{_format_money(preview['per_set_fen'])} / 套")
+        self.price_hero_label.setText(f"{format_money_fen(preview['per_set_fen'])} / 套")
         self.price_sub_label.setText(
-            f"整批 {_format_money(preview['total_fen'])} · {history_count} 版历史"
+            f"整批 {format_money_fen(preview['total_fen'])} · {history_count} 版历史"
         )
         self.confirm_quote_button.setEnabled(True)
         self.statusBar().showMessage("报价预览已生成，保存本次报价后会写入历史")
@@ -1218,12 +1204,11 @@ class WorkbenchWindow(QMainWindow):
             self.statusBar().showMessage(_error_message(error))
             return
         self._show_quotes()
-        self._update_banner_header()
         self.statusBar().showMessage("报价已保存到服务端")
 
     def _clear_quote_options_view(self) -> None:
-        """Reset the tier cards, options table, details box, and budget conflict controls."""
-        self.tier_cards.clear()
+        """Reset the quote option cards, options table, details box, and budget conflict controls."""
+        self.quote_option_cards.clear()
         self.quote_options_table.setRowCount(0)
         self.quote_option_details.clear()
         self.apply_quote_option_button.setEnabled(False)
@@ -1231,7 +1216,7 @@ class WorkbenchWindow(QMainWindow):
         self.accept_budget_conflict_checkbox.setEnabled(False)
 
     def _select_quote_option_by_level(self, level: str) -> None:
-        """Select the quote options table row matching a clicked tier card level."""
+        """Select the quote options table row matching a clicked quote option card level."""
         for row in range(self.quote_options_table.rowCount()):
             item = self.quote_options_table.item(row, 0)
             if item is not None and item.data(Qt.ItemDataRole.UserRole) == level:
@@ -1253,7 +1238,6 @@ class WorkbenchWindow(QMainWindow):
                 self.workspace.reload_current_project()
                 self._show_bom(self.workspace.bom)
                 self._show_quotes()
-                self._update_banner_header()
             self.statusBar().showMessage(_error_message(error))
             return
         except ValueError as error:
@@ -1261,19 +1245,14 @@ class WorkbenchWindow(QMainWindow):
             return
 
         options = result["options"]
-        self.tier_cards.set_options(options)
+        self.quote_option_cards.set_options(options)
         self.quote_options_table.setRowCount(len(options))
         for row, option in enumerate(options):
-            difference = option["difference_from_standard_fen"]
-            difference_text = (
-                "基准"
-                if difference == 0
-                else f"{'+' if difference > 0 else '−'}{_format_money(abs(difference))}"
-            )
+            difference_text = format_price_delta_fen(option["difference_from_standard_fen"])
             values = [
                 option["label"],
-                _format_money(option["per_set_fen"]),
-                _format_money(option["total_fen"]),
+                format_money_fen(option["per_set_fen"]),
+                format_money_fen(option["total_fen"]),
                 difference_text,
                 option["difference_reason"],
                 option["budget_message"] or "预算内 / 未设预算",
@@ -1288,27 +1267,45 @@ class WorkbenchWindow(QMainWindow):
         self.statusBar().showMessage("三档方案仅为预览，选择并应用后才会保存配置和报价版本")
 
     def _show_selected_quote_option(self) -> None:
-        """Display specification diffs, highlight the tier card, and update conflict state."""
+        """Display pre-apply summary, specification diffs, highlight the option card, and update conflict state."""
         row = self.quote_options_table.currentRow()
         if row < 0 or self.workspace.quote_options is None:
-            self.tier_cards.set_selected_level(None)
+            self.quote_option_cards.set_selected_level(None)
             self.apply_quote_option_button.setEnabled(False)
             self.accept_budget_conflict_checkbox.setEnabled(False)
             return
         level = self.quote_options_table.item(row, 0).data(Qt.ItemDataRole.UserRole)
-        self.tier_cards.set_selected_level(level)
+        self.quote_option_cards.set_selected_level(level)
         option = next(
             item
             for item in self.workspace.quote_options["options"]
             if item["level"] == level
         )
         changes = option["changes"]
+        locked_count = sum(len(fields) for fields in self._selected_hard_constraints().values())
+        current_quote = self.workspace.quote_state.get("current_quote")
+        if current_quote:
+            current_summary = (
+                f"当前 {format_money_fen(current_quote['total_fen'])}"
+                f"（{format_money_fen(current_quote['per_set_fen'])} / 套）"
+            )
+        else:
+            current_summary = "当前尚无已保存报价"
+        selected_summary = (
+            f"所选{option['label']} {format_money_fen(option['total_fen'])}"
+            f"（{format_money_fen(option['per_set_fen'])} / 套）"
+        )
         details = [
+            f"应用前确认：{current_summary} → {selected_summary} · 已锁定 {locked_count} 项硬性约束"
+        ]
+        change_lines = [
             f"{change['component_name']}：{change['field_label']} {change['from']} → {change['to']}。"
             f"{change['reason']}"
             for change in changes
         ]
-        if not details:
+        if change_lines:
+            details.extend(change_lines)
+        else:
             details.append("此方案未改动当前规格。可以继续比较金额或保留当前配置。")
         if option.get("budget_message"):
             details.append(f"预算提醒：{option['budget_message']}。")
@@ -1320,7 +1317,7 @@ class WorkbenchWindow(QMainWindow):
         self.apply_quote_option_button.setEnabled(True)
 
     def _apply_selected_quote_option(self) -> None:
-        """Apply the chosen tier option atomically and reload BOM, changes, and quotes."""
+        """Apply the chosen quote option atomically and reload BOM, changes, and quotes."""
         row = self.quote_options_table.currentRow()
         if row < 0 or self.workspace.quote_options is None:
             self.statusBar().showMessage("请先预览并选择一个方案")
@@ -1348,14 +1345,10 @@ class WorkbenchWindow(QMainWindow):
                 self.workspace.reload_current_project()
                 self._show_bom(self.workspace.bom)
                 self._show_quotes()
-                self._update_banner_header()
             self.statusBar().showMessage(_error_message(error))
             return
         self._clear_quote_options_view()
-        self._show_bom(self.workspace.bom)
-        self._refresh_changes()
-        self._show_quotes()
-        self._update_banner_header()
+        self._refresh_ledger_views()
         self.statusBar().showMessage(
             f"已应用{option['label']}方案并保存报价，可在变更记录中撤销"
         )
@@ -1404,9 +1397,9 @@ class WorkbenchWindow(QMainWindow):
                 f"当前{'部分' if current_quote.get('is_partial') else '完整'}报价 · "
                 f"{format_timestamp_short(current_quote.get('created_at'))}"
             )
-            self.price_hero_label.setText(f"{_format_money(current_quote['per_set_fen'])} / 套")
+            self.price_hero_label.setText(f"{format_money_fen(current_quote['per_set_fen'])} / 套")
             self.price_sub_label.setText(
-                f"整批 {_format_money(current_quote['total_fen'])} · {len(history)} 版历史"
+                f"整批 {format_money_fen(current_quote['total_fen'])} · {len(history)} 版历史"
             )
         elif history:
             self.quote_status_label.setText("最新报价不对应当前配置，请重新预览并保存。")
@@ -1425,8 +1418,8 @@ class WorkbenchWindow(QMainWindow):
         for row, quote in enumerate(history):
             values = [
                 format_timestamp_short(quote.get("created_at")),
-                _format_money(quote["total_fen"]),
-                _format_money(quote["per_set_fen"]),
+                format_money_fen(quote["total_fen"]),
+                format_money_fen(quote["per_set_fen"]),
                 (
                     "当前部分报价"
                     if quote.get("is_current") and quote.get("is_partial")
@@ -1482,13 +1475,13 @@ class WorkbenchWindow(QMainWindow):
                     if item.get("pricing_status") == "customer_provided"
                     else "不计入报价"
                     if not item.get("included_in_quote", True)
-                    else f"{_format_money(item['base_unit_price_fen'])} / "
-                    f"{_format_money(item['average_unit_price_fen'])}"
+                    else f"{format_money_fen(item['base_unit_price_fen'])} / "
+                    f"{format_money_fen(item['average_unit_price_fen'])}"
                 ),
                 _format_specification_factor(item),
                 tier_basis,
-                _format_money(item.get("setup_fee_fen", 0)),
-                _format_money(item["line_total_fen"]),
+                format_money_fen(item.get("setup_fee_fen", 0)),
+                format_money_fen(item["line_total_fen"]),
                 (
                     f"已排除：{item.get('reason', '客户明确同意')}"
                     if not item.get("included_in_quote", True)
@@ -1568,6 +1561,15 @@ class WorkbenchWindow(QMainWindow):
             ]
             for column, value in enumerate(values):
                 self.changes_table.setItem(row, column, QTableWidgetItem(value))
+        self._update_toolbar_undo_state()
+
+    def _undo_latest_change(self) -> None:
+        """Select and undo the most recent configuration change from the top toolbar."""
+        if self.changes_table.rowCount() == 0:
+            self.statusBar().showMessage("没有可撤销的配置变更")
+            return
+        self.changes_table.selectRow(0)
+        self._undo_selected_change()
 
     def _undo_selected_change(self) -> None:
         """Undo the selected change version by submitting a compensating change."""
@@ -1638,11 +1640,7 @@ class WorkbenchWindow(QMainWindow):
             self.bom_table.clearSelection()
             self.bom_table.setRowCount(len(bom["items"]))
             for row, item in enumerate(bom["items"]):
-                label = next(
-                    name
-                    for name, category in self.category_labels.items()
-                    if category == item["category"]
-                )
+                label = self.category_key_to_label[item["category"]]
                 customer_price = item.get("customer_unit_price")
                 if item.get("excluded_from_quote"):
                     pricing_status = "客户排除"
@@ -1758,15 +1756,13 @@ class WorkbenchWindow(QMainWindow):
         previous_loading_state = self._loading_form
         self._loading_form = True
         try:
-            category = next(
-                label
-                for label, value in self.category_labels.items()
-                if value == item["category"]
-            )
+            category = self.category_key_to_label[item["category"]]
             self.component_category.setCurrentText(category)
             self.component_name_input.setText(item["name"])
             self.component_quantity_input.setText(str(item["quantity_per_set"]))
-            self.component_unit.setCurrentText("个")
+            self.component_unit.setCurrentText(
+                "打" if item.get("quantity_unit") == "dozen" else "个"
+            )
             self.component_unit_input.setText(item.get("quantity_unit", "piece"))
             customer_price = item.get("customer_unit_price")
             self.customer_price_input.setText(customer_price["amount"] if customer_price else "")
@@ -1861,6 +1857,7 @@ class WorkbenchWindow(QMainWindow):
                     "category": self.component_category.currentData(),
                     "name": self.component_name_input.text(),
                     "quantity_per_set": self.component_quantity_input.text(),
+                    "component_unit": self.component_unit.currentText(),
                     "quantity_unit": self.component_unit_input.text(),
                     "specifications": self.component_specifications_input.toPlainText(),
                     "attributes": self.component_attributes_input.toPlainText(),
@@ -1945,6 +1942,9 @@ class WorkbenchWindow(QMainWindow):
             )
             self.component_name_input.setText(component.get("name", ""))
             self.component_quantity_input.setText(component.get("quantity_per_set", ""))
+            saved_unit = component.get("component_unit")
+            if saved_unit in {"个", "打"}:
+                self.component_unit.setCurrentText(saved_unit)
             self.component_unit_input.setText(component.get("quantity_unit", "piece"))
             self.component_specifications_input.setPlainText(
                 component.get("specifications", "")
@@ -1961,7 +1961,6 @@ class WorkbenchWindow(QMainWindow):
             self._sync_structured_specs_from_json()
         self._loading_form = previous_loading_state
         self.local_draft_label.setText("未提交草稿" if draft else "已同步")
-        self._update_banner_header()
 
 
 def _error_message(error: ApiError) -> str:
@@ -1996,12 +1995,6 @@ def _display_change_value(value, exists: bool) -> str:
     if isinstance(value, str):
         return value
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
-
-
-def _format_money(amount_fen: int) -> str:
-    """Format an integer CNY amount in fen into tabular yuan text."""
-    yuan, fen = divmod(amount_fen, 100)
-    return f"¥{yuan:,}.{fen:02d}"
 
 
 def _format_specification_factor(item: dict) -> str:

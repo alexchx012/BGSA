@@ -427,5 +427,100 @@ describe("administrator access management", () => {
     const keyValueBlock = cssBlock(css, ".key-value");
     expect(cssProperty(keyValueBlock, "overflow-wrap")).toBe("anywhere");
     expect(Number.parseFloat(cssProperty(keyValueBlock, "font-size"))).toBeLessThanOrEqual(12.5);
+    expect(css).not.toContain(".tabular");
+  });
+
+  it("syncs topbar heading with active section, uses glossary error header, and throttles scroll spy", async () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    let nextFrameId = 1;
+    const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      rafCallbacks.push(cb);
+      return nextFrameId++;
+    });
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const confirmation = vi.spyOn(window, "confirm").mockReturnValue(true);
+
+    const fetchMock = fetchByRoute({
+      "POST /admin/auth/session": () =>
+        jsonResponse({ access_token: "admin-session", must_change_password: false }),
+      "GET /admin/settings/trial": () => jsonResponse({ enabled: false }),
+      "GET /admin/subjects": () =>
+        jsonResponse([{
+          subject_id: "subject-1",
+          project_limit: 3,
+          projects_created: 1,
+          status: "active",
+          created_at: "2026-12-31T00:00:00+00:00",
+          access_key: { key_id: "key-1", status: "paused" },
+        }]),
+      "GET /admin/projects": () =>
+        jsonResponse([{
+          project_id: "project-1",
+          subject_id: "subject-1",
+          created_at: "2026-12-31T00:00:00+00:00",
+          updated_at: "2026-12-31T00:00:00+00:00",
+          quote_status: "outdated",
+          quote_rule_version: "simulated-v1",
+          quote_total_fen: 12000,
+        }]),
+      "GET /admin/diagnostics?limit=100": () => jsonResponse([]),
+      "GET /admin/quote-rules": () =>
+        jsonResponse({ current_version: "simulated-v1", draft_rules: {}, versions: [] }),
+      "DELETE /admin/subjects/subject-1": () => new Response(null, { status: 204 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { unmount } = render(<App />);
+    fireEvent.change(screen.getByLabelText("管理员账号"), { target: { value: "admin" } });
+    fireEvent.change(screen.getByLabelText("密码"), { target: { value: "secure-password" } });
+    fireEvent.click(screen.getByRole("button", { name: "登录" }));
+
+    expect(await screen.findByRole("heading", { level: 1, name: "访问授权" })).toBeInTheDocument();
+    expect(screen.getByRole("columnheader", { name: "标准错误码" })).toBeInTheDocument();
+    expect(screen.getByText("已暂停")).toBeInTheDocument();
+    expect(screen.getByText("待重算报价")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("link", { name: "配置项目" }));
+    expect(screen.getByRole("heading", { level: 1, name: "配置项目" })).toBeInTheDocument();
+
+    const sectionTops: Record<string, number> = {
+      authorization: -600,
+      projects: -200,
+      diagnostics: 80,
+      "quote-rules": 500,
+    };
+    for (const [id, top] of Object.entries(sectionTops)) {
+      const el = document.getElementById(id);
+      expect(el).not.toBeNull();
+      vi.spyOn(el as HTMLElement, "getBoundingClientRect").mockReturnValue({
+        top,
+        bottom: top + 320,
+        left: 0,
+        right: 800,
+        width: 800,
+        height: 320,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      });
+    }
+
+    fireEvent.scroll(window);
+    fireEvent.scroll(window);
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    rafCallbacks.shift()?.(16);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "AI 诊断" })).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText("subject-1 项目额度"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("button", { name: "删除主体" }));
+    expect(confirmation).toHaveBeenCalled();
+    expect(await screen.findByText("已删除主体 subject-1")).toBeInTheDocument();
+
+    fireEvent.scroll(window);
+    expect(rafSpy).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(cancelSpy).toHaveBeenCalledWith(2);
   });
 });

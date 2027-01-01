@@ -12,16 +12,21 @@ from qfluentwidgets import LineEdit, TextEdit, themeColor
 from bgsa.client import main as client_main
 from bgsa.client.theme import PALETTE, apply_workbench_theme, build_workbench_qss
 from bgsa.client.widgets import (
+    BomCompleteness,
+    CATEGORY_BLOCKING_FIELDS,
     CATEGORY_SPEC_FIELDS,
     ConstraintsStripWidget,
+    QuoteOptionCardWidget,
+    QuoteOptionCardsRowWidget,
     SPECIFICATION_LABELS,
     StructuredSpecEditor,
-    TierCardWidget,
-    TierCardsRowWidget,
     compute_bom_completeness,
     format_chat_transcript_html,
+    format_money_fen,
+    format_price_delta_fen,
     format_specifications_summary,
     format_timestamp_short,
+    repolish,
 )
 
 
@@ -78,7 +83,7 @@ def test_theme_palette_uses_press_proof_ledger_tokens_without_banned_cliches():
     assert PALETTE["border_strong"] == "#B5AEA0"
     assert PALETTE["ink"] == "#171614"
     assert PALETTE["ink_secondary"] == "#4A4741"
-    assert PALETTE["ink_muted"] == "#767168"
+    assert PALETTE["ink_muted"] == "#605B53"
     assert PALETTE["primary_fill"] == "#1C1B18"
     assert PALETTE["accent"] == "#B83B22"
     assert PALETTE["accent_hover"] == "#992F1A"
@@ -104,6 +109,8 @@ def test_theme_qss_covers_all_split_ledger_selectors_and_applies_to_app():
         "#BrandMark",
         "#BetaBadge",
         "#ConnectionBadge",
+        "#StatusBadge",
+        "#MetaTag",
         'state="ok"',
         'state="warning"',
         'state="danger"',
@@ -116,7 +123,7 @@ def test_theme_qss_covers_all_split_ledger_selectors_and_applies_to_app():
         "#ConstraintsStrip",
         "#PrivacyStrip",
         'acknowledged="true"',
-        "#TierCard",
+        "#QuoteOptionCard",
         'selected="true"',
         "#CompletenessBar",
         "#LedgerTabs",
@@ -132,6 +139,8 @@ def test_theme_qss_covers_all_split_ledger_selectors_and_applies_to_app():
     ]
     for selector in required_selectors:
         assert selector in qss
+    assert "#PrimaryAction" not in qss
+    assert "#TierCard" not in qss
 
     app = _ensure_app()
     apply_workbench_theme(app)
@@ -153,11 +162,14 @@ def test_main_smoke_test_applies_theme_and_exits_cleanly(monkeypatch):
 
 
 def test_compute_bom_completeness_handles_empty_partial_and_complete_boms():
-    """Verify completeness calculation handles empty, partial, excluded, and complete BOMs."""
-    assert compute_bom_completeness(
+    """Verify completeness uses BomCompleteness and counts only blocking fields per category."""
+    empty_result = compute_bom_completeness(
         {"production_set_count": 100, "items": []},
         {"blocking_fields": [{"component_name": "项目", "field": "items", "label": "至少添加一项配件"}]},
-    ) == (0, 0, 1)
+    )
+    assert isinstance(empty_result, BomCompleteness)
+    assert empty_result == BomCompleteness(0, 0, 1)
+    assert empty_result == (0, 0, 1)
 
     partial_bom = {
         "production_set_count": 500,
@@ -166,14 +178,18 @@ def test_compute_bom_completeness_handles_empty_partial_and_complete_boms():
                 "entry_id": "e1",
                 "category": "card",
                 "name": "主卡牌",
-                "specifications": {"size": "standard", "material": ""},
+                "specifications": {"size": "standard", "material": "", "finish": "foil"},
             }
         ],
     }
     partial_quote = {
         "blocking_fields": [{"component_name": "主卡牌", "field": "material", "label": "材质"}]
     }
-    assert compute_bom_completeness(partial_bom, partial_quote) == (50, 1, 1)
+    partial_result = compute_bom_completeness(partial_bom, partial_quote)
+    assert partial_result == BomCompleteness(50, 1, 1)
+    assert partial_result.percent == 50
+    assert partial_result.confirmed_count == 1
+    assert partial_result.missing_count == 1
 
     complete_bom = {
         "production_set_count": 500,
@@ -182,7 +198,7 @@ def test_compute_bom_completeness_handles_empty_partial_and_complete_boms():
                 "entry_id": "e1",
                 "category": "card",
                 "name": "主卡牌",
-                "specifications": {"size": "standard", "material": "linen"},
+                "specifications": {"size": "standard", "material": "linen", "finish": "matte"},
             },
             {
                 "entry_id": "e2",
@@ -193,7 +209,29 @@ def test_compute_bom_completeness_handles_empty_partial_and_complete_boms():
             },
         ],
     }
-    assert compute_bom_completeness(complete_bom, {"blocking_fields": []}) == (100, 3, 0)
+    assert compute_bom_completeness(complete_bom, {"blocking_fields": []}) == BomCompleteness(100, 3, 0)
+    assert CATEGORY_BLOCKING_FIELDS["card"] == ("size", "material")
+    assert CATEGORY_BLOCKING_FIELDS["wooden_piece"] == ("shape", "size")
+    assert compute_bom_completeness(
+        {"items": [{"entry_id": "o1", "category": "other", "name": "特制徽章", "specifications": {}}]},
+        {"blocking_fields": []},
+    ) == BomCompleteness(100, 0, 0)
+
+
+def test_shared_money_and_repolish_helpers_format_consistently():
+    """Verify exported currency, delta, and repolish helpers behave consistently."""
+    assert format_money_fen(0) == "¥0.00"
+    assert format_money_fen(123456) == "¥1,234.56"
+    assert format_money_fen(-505) == "-¥5.05"
+    assert format_price_delta_fen(0) == "基准"
+    assert format_price_delta_fen(76700) == "+¥767.00"
+    assert format_price_delta_fen(-63300) == "−¥633.00"
+
+    app = _ensure_app()
+    strip = ConstraintsStripWidget()
+    repolish(strip)
+    strip.close()
+    app.processEvents()
 
 
 def test_format_specifications_summary_outputs_readable_chinese_and_custom_count():
@@ -249,11 +287,40 @@ def test_format_chat_transcript_html_escapes_html_and_preserves_plain_text():
     app.processEvents()
 
 
+def test_format_chat_transcript_html_renders_optional_tool_step_summary():
+    """Verify non-empty tool_steps renders a compact muted summary while preserving plain text."""
+    app = _ensure_app()
+    messages = [
+        {
+            "role": "assistant",
+            "content": "已添加主卡牌并尝试预览报价。",
+            "tool_steps": [
+                {"tool": "add_component", "status": "committed"},
+                {"tool": "preview_quote", "status": "failed"},
+            ],
+        }
+    ]
+    rendered = format_chat_transcript_html(messages)
+    assert PALETTE["ink_muted"] in rendered
+
+    editor = TextEdit()
+    editor.setHtml(rendered)
+    plain = editor.toPlainText()
+    assert "已添加主卡牌并尝试预览报价。" in plain
+    assert "已提交 1 项" in plain
+    assert "失败 1 项" in plain
+    assert "add_component" in plain
+    assert "preview_quote" in plain
+    editor.close()
+    app.processEvents()
+
+
 def test_constraints_strip_widget_displays_production_count_and_locked_chips():
     """Verify ConstraintsStripWidget renders set count, quiet empty state, and locked chips."""
     app = _ensure_app()
     strip = ConstraintsStripWidget()
     assert strip.objectName() == "ConstraintsStrip"
+    assert strip.production_count_label.objectName() == "MetaTag"
 
     strip.set_constraints(500, {}, [])
     assert "500" in strip.production_count_label.text()
@@ -285,10 +352,10 @@ def test_constraints_strip_widget_displays_production_count_and_locked_chips():
     app.processEvents()
 
 
-def test_tier_cards_row_renders_three_tiers_conflicts_diffs_and_selection():
-    """Verify TierCardsRowWidget renders prices, budget conflicts, max 4 diffs, and emits selection."""
+def test_quote_option_cards_row_renders_three_options_conflicts_diffs_and_selection():
+    """Verify QuoteOptionCardsRowWidget renders prices, budget conflicts, max 4 diffs, and emits selection."""
     app = _ensure_app()
-    row = TierCardsRowWidget()
+    row = QuoteOptionCardsRowWidget()
     options = [
         {
             "level": "economy",
@@ -336,15 +403,16 @@ def test_tier_cards_row_renders_three_tiers_conflicts_diffs_and_selection():
         },
     ]
     selected_events: list[str] = []
-    row.tier_selected.connect(selected_events.append)
+    row.option_selected.connect(selected_events.append)
     row.set_options(options)
 
     assert list(row.cards.keys()) == ["economy", "standard", "premium"]
     economy_card = row.cards["economy"]
     standard_card = row.cards["standard"]
     premium_card = row.cards["premium"]
-    assert isinstance(economy_card, TierCardWidget)
-    assert economy_card.objectName() == "TierCard"
+    assert isinstance(economy_card, QuoteOptionCardWidget)
+    assert economy_card.objectName() == "QuoteOptionCard"
+    assert economy_card.budget_badge.objectName() == "StatusBadge"
     assert economy_card.price_hero_label.text() == "¥32.00 / 套"
     assert "¥3,200.00" in economy_card.batch_summary_label.text()
     assert "−¥633.00" in economy_card.batch_summary_label.text()
@@ -418,17 +486,17 @@ def test_structured_spec_editor_switches_categories_and_syncs_without_signal_loo
     app.processEvents()
 
 
-def test_tier_card_truncates_verbose_rationale_shows_overflow_and_avoids_empty_duplication():
-    """Verify TierCardWidget keeps rationale concise, shows overflow count, and deduplicates unchanged copy."""
+def test_quote_option_card_builds_structured_rationale_shows_overflow_and_avoids_duplication():
+    """Verify QuoteOptionCardWidget formats rationale from structured fields without string splitting."""
     app = _ensure_app()
-    economy_card = TierCardWidget(
+    economy_card = QuoteOptionCardWidget(
         {
             "level": "economy",
             "label": "经济型",
             "per_set_fen": 3060,
             "total_fen": 3060750,
             "difference_from_standard_fen": -772510,
-            "difference_reason": "较标准型减少 ¥7,725.10，原因是主卡牌材质改为 paper、表面工艺改为 matte、盒型改为 regular",
+            "difference_reason": "arbitrary server wording without delimiter",
             "budget_total_fen": None,
             "budget_conflict": False,
             "changes": [
@@ -448,7 +516,37 @@ def test_tier_card_truncates_verbose_rationale_shows_overflow_and_avoids_empty_d
     assert economy_card.overflow_label.objectName() == "MutedLabel"
     assert economy_card.overflow_label.text() == "另有 2 项调整"
 
-    standard_card = TierCardWidget(
+    premium_card = QuoteOptionCardWidget(
+        {
+            "level": "premium",
+            "label": "精品型",
+            "per_set_fen": 4600,
+            "total_fen": 460000,
+            "difference_from_standard_fen": 76700,
+            "difference_reason": "",
+            "budget_total_fen": None,
+            "budget_conflict": False,
+            "changes": [{"field_label": "材质", "from": "linen", "to": "plastic"}],
+        }
+    )
+    assert premium_card.rationale_label.text() == "较标准型增加 ¥767.00"
+
+    same_price_changed_card = QuoteOptionCardWidget(
+        {
+            "level": "standard",
+            "label": "标准型",
+            "per_set_fen": 3833,
+            "total_fen": 383300,
+            "difference_from_standard_fen": 0,
+            "difference_reason": "",
+            "budget_total_fen": None,
+            "budget_conflict": False,
+            "changes": [{"field_label": "表面工艺", "from": "gloss", "to": "matte"}],
+        }
+    )
+    assert same_price_changed_card.rationale_label.text() == "与标准型总价相同"
+
+    standard_card = QuoteOptionCardWidget(
         {
             "level": "standard",
             "label": "标准型",
@@ -470,5 +568,7 @@ def test_tier_card_truncates_verbose_rationale_shows_overflow_and_avoids_empty_d
     assert not any("与标准型总价相同" in text for text in label_texts)
 
     economy_card.close()
+    premium_card.close()
+    same_price_changed_card.close()
     standard_card.close()
     app.processEvents()

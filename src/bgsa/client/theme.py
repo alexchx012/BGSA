@@ -12,7 +12,7 @@ PALETTE: dict[str, str] = {
     "border_strong": "#B5AEA0",
     "ink": "#171614",
     "ink_secondary": "#4A4741",
-    "ink_muted": "#767168",
+    "ink_muted": "#605B53",
     "primary_fill": "#1C1B18",
     "primary_hover": "#302E2A",
     "primary_text": "#FCFBF8",
@@ -100,7 +100,8 @@ QLabel#BetaBadge {{
     font-weight: 600;
 }}
 
-QLabel#ConnectionBadge {{
+QLabel#ConnectionBadge,
+QLabel#StatusBadge {{
     background-color: {p['success_soft']};
     color: {p['success']};
     border: 1px solid {p['success_border']};
@@ -110,19 +111,22 @@ QLabel#ConnectionBadge {{
     font-weight: 600;
 }}
 
-QLabel#ConnectionBadge[state="ok"] {{
+QLabel#ConnectionBadge[state="ok"],
+QLabel#StatusBadge[state="ok"] {{
     background-color: {p['success_soft']};
     color: {p['success']};
     border: 1px solid {p['success_border']};
 }}
 
-QLabel#ConnectionBadge[state="warning"] {{
+QLabel#ConnectionBadge[state="warning"],
+QLabel#StatusBadge[state="warning"] {{
     background-color: {p['warning_soft']};
     color: {p['warning']};
     border: 1px solid {p['warning_border']};
 }}
 
-QLabel#ConnectionBadge[state="danger"] {{
+QLabel#ConnectionBadge[state="danger"],
+QLabel#StatusBadge[state="danger"] {{
     background-color: {p['danger_soft']};
     color: {p['danger']};
     border: 1px solid {p['danger_border']};
@@ -190,18 +194,18 @@ QFrame#PrivacyStrip[acknowledged="true"] {{
     border: 1px solid {p['border_subtle']};
 }}
 
-QFrame#TierCard {{
+QFrame#QuoteOptionCard {{
     background-color: {p['surface']};
     border: 1px solid {p['border']};
     border-radius: 4px;
 }}
 
-QFrame#TierCard:hover {{
+QFrame#QuoteOptionCard:hover {{
     background-color: {p['surface_hover']};
     border: 1px solid {p['border_strong']};
 }}
 
-QFrame#TierCard[selected="true"] {{
+QFrame#QuoteOptionCard[selected="true"] {{
     background-color: {p['accent_soft']};
     border: 1px solid {p['accent']};
     border-top: 3px solid {p['accent']};
@@ -252,7 +256,8 @@ QLabel#FieldLabel {{
     font-weight: 600;
 }}
 
-QLabel#VersionTag {{
+QLabel#VersionTag,
+QLabel#MetaTag {{
     background-color: {p['surface_alt']};
     color: {p['ink_secondary']};
     border: 1px solid {p['border']};
@@ -403,20 +408,6 @@ QSplitter::handle:horizontal {{
 QSplitter::handle:vertical {{
     height: 1px;
     margin: 4px 4px;
-}}
-
-QPushButton#PrimaryAction {{
-    background-color: {p['primary_fill']};
-    color: {p['primary_text']};
-    border: 1px solid {p['primary_fill']};
-    border-radius: 4px;
-    padding: 6px 14px;
-    font-weight: 600;
-}}
-
-QPushButton#PrimaryAction:hover {{
-    background-color: {p['primary_hover']};
-    border-color: {p['primary_hover']};
 }}
 
 QScrollBar:vertical {{
