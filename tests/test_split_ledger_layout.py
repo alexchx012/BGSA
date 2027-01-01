@@ -209,6 +209,11 @@ def test_split_ledger_geometry_flat_tabs_drawer_and_chrome():
     assert isinstance(window.completeness_bar, ProgressBar)
     assert isinstance(window.chat_privacy_acknowledgement, CheckBox)
     assert isinstance(window.chat_input, TextEdit)
+    assert window.chat_input.isAutoResizeEnabled() is False
+    assert window.chat_input.minimumHeight() == 64
+    assert window.chat_input.maximumHeight() == 96
+    assert window.completeness_bar.height() <= 12
+    assert window.window_title_label.text() == window.windowTitle()
     assert isinstance(window.production_set_count_input, LineEdit)
     assert isinstance(window.pages.widget(1), ScrollView)
     assert window.pending_operation_button.isHidden() is True

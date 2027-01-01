@@ -36,12 +36,38 @@ UI_FONT_FAMILY = "Microsoft YaHei UI"
 UI_FONT_STACK = '"Microsoft YaHei UI", "Segoe UI", sans-serif'
 MONO_FONT_STACK = '"Cascadia Mono", "Consolas", "SFMono-Regular", monospace'
 
+FLUENT_LIGHT_THEME_OVERRIDES: dict[str, dict[str, str]] = {
+    "light": {
+        "bgCanvas": PALETTE["canvas"],
+        "bgLayer": PALETTE["surface"],
+        "bgLayerAlt": PALETTE["surface_alt"],
+        "bgSolid": PALETTE["surface"],
+        "strokeCard": PALETTE["border"],
+        "strokeDefault": PALETTE["border"],
+        "strokeDivider": PALETTE["border_subtle"],
+        "strokeStrong": PALETTE["border_strong"],
+        "accentDefault": PALETTE["primary_fill"],
+        "accentSecondary": PALETTE["primary_hover"],
+        "textPrimary": PALETTE["ink"],
+        "textSecondary": PALETTE["ink_secondary"],
+        "textTertiary": PALETTE["ink_muted"],
+        "textOnAccent": PALETTE["primary_text"],
+        "textAccentPrimary": PALETTE["accent"],
+        "systemSuccess": PALETTE["success"],
+        "systemSuccessBg": PALETTE["success_soft"],
+        "systemCaution": PALETTE["warning"],
+        "systemCautionBg": PALETTE["warning_soft"],
+        "systemCritical": PALETTE["danger"],
+        "systemCriticalBg": PALETTE["danger_soft"],
+    }
+}
+
 
 def build_workbench_qss() -> str:
     """Build the Heidelberg Press-Proof Ledger Qt stylesheet for the client workbench."""
     p = PALETTE
     return f"""
-QMainWindow, QDialog {{
+QMainWindow, QDialog, QWidget#fluentWindowContentHost {{
     background-color: {p['canvas']};
     color: {p['ink']};
     font-family: {UI_FONT_STACK};
@@ -339,6 +365,7 @@ QTextEdit#ChatTranscript {{
     font-size: 13px;
 }}
 
+QWidget#MonoEditor QTextEdit,
 QTextEdit#MonoEditor {{
     background-color: {p['surface']};
     color: {p['ink']};
@@ -461,33 +488,7 @@ def apply_workbench_theme(app: QApplication) -> None:
     fluentqt.initialize_resources()
     fluentqt.set_theme(Theme.Light)
     fluentqt.set_accent_color(QColor(PALETTE["primary_fill"]))
-    fluentqt.apply_theme_overrides(
-        {
-            "light": {
-                "bgCanvas": PALETTE["canvas"],
-                "bgLayer": PALETTE["surface"],
-                "bgLayerAlt": PALETTE["surface_alt"],
-                "bgSolid": PALETTE["surface"],
-                "strokeCard": PALETTE["border"],
-                "strokeDefault": PALETTE["border"],
-                "strokeDivider": PALETTE["border_subtle"],
-                "strokeStrong": PALETTE["border_strong"],
-                "accentDefault": PALETTE["primary_fill"],
-                "accentSecondary": PALETTE["primary_hover"],
-                "textPrimary": PALETTE["ink"],
-                "textSecondary": PALETTE["ink_secondary"],
-                "textTertiary": PALETTE["ink_muted"],
-                "textOnAccent": PALETTE["primary_text"],
-                "textAccentPrimary": PALETTE["accent"],
-                "systemSuccess": PALETTE["success"],
-                "systemSuccessBg": PALETTE["success_soft"],
-                "systemCaution": PALETTE["warning"],
-                "systemCautionBg": PALETTE["warning_soft"],
-                "systemCritical": PALETTE["danger"],
-                "systemCriticalBg": PALETTE["danger_soft"],
-            }
-        }
-    )
+    fluentqt.apply_theme_overrides(FLUENT_LIGHT_THEME_OVERRIDES)
     font = QFont(UI_FONT_FAMILY)
     font.setPixelSize(13)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)

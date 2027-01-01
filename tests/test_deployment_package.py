@@ -31,11 +31,17 @@ def test_windows_package_checks_native_qt_files_and_rejects_secrets(tmp_path: Pa
         encoding="utf-8",
     )
     (tmp_path / "shiboken6.abi3.pyd").write_bytes(b"extension")
+    (tmp_path / "_fluentqt.abi3.pyd").write_bytes(b"fluentqt-extension")
     (tmp_path / "PySide6" / "plugins" / "platforms").mkdir(parents=True)
     (tmp_path / "PySide6" / "plugins" / "platforms" / "qwindows.dll").write_bytes(b"plugin")
     (tmp_path / "cacert.pem").write_bytes(b"-----BEGIN CERTIFICATE-----\npublic root\n")
 
     verify_bundle(tmp_path)
+
+    (tmp_path / "_fluentqt.abi3.pyd").unlink()
+    with pytest.raises(ValueError, match="Fluent-Qt"):
+        verify_bundle(tmp_path)
+    (tmp_path / "_fluentqt.abi3.pyd").write_bytes(b"fluentqt-extension")
 
     (tmp_path / "private.pem").write_bytes(b"-----BEGIN PRIVATE KEY-----\nsecret\n")
     with pytest.raises(ValueError, match="Private key"):

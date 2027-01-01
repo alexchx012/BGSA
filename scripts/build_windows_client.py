@@ -96,6 +96,8 @@ def verify_bundle(
         raise ValueError("The Qt Windows platform plugin was not bundled")
     if not any("shiboken6" in path.name.lower() and path.suffix.lower() in {".pyd", ".dll"} for path in paths):
         raise ValueError("The Shiboken6 native extension was not bundled")
+    if not any("fluentqt" in path.name.lower() and path.suffix.lower() in {".pyd", ".dll"} for path in paths):
+        raise ValueError("The Fluent-Qt native extension was not bundled")
 
 
 def build(output_dir: Path) -> Path:

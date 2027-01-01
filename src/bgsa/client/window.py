@@ -1,6 +1,7 @@
 import json
 from decimal import Decimal, InvalidOperation
 
+import fluentqt
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QFrame,
@@ -39,6 +40,7 @@ from fluentqt import (
 
 from bgsa.client.api import ApiError
 from bgsa.client.settings import CLIENT_VERSION, SERVICE_URL, TEST_BUILD_LABEL
+from bgsa.client.theme import PALETTE
 from bgsa.client.widgets import (
     ConstraintsStripWidget,
     QuoteOptionCardsRowWidget,
@@ -103,6 +105,7 @@ class WorkbenchWindow(Window):
         self.window_title_label.setObjectName("MutedLabel")
         title_layout.addWidget(self.window_title_label)
         title_layout.addStretch(1)
+        self.windowTitleChanged.connect(self.window_title_label.setText)
         title_bar.setContentWidget(title_host)
 
     def statusBar(self) -> QStatusBar:
@@ -311,7 +314,13 @@ class WorkbenchWindow(Window):
         self.completeness_bar.setObjectName("CompletenessBar")
         self.completeness_bar.setRange(0, 100)
         self.completeness_bar.setValue(0)
+        self.completeness_bar.setBarWidth(220)
+        self.completeness_bar.setFixedHeight(10)
         self.completeness_bar.setFixedWidth(220)
+        fluentqt.set_widget_theme_overrides(
+            self.completeness_bar,
+            {"light": {"accentDefault": PALETTE["accent"]}},
+        )
         left_box.addWidget(self.completeness_bar)
         layout.addLayout(left_box)
 
@@ -384,6 +393,7 @@ class WorkbenchWindow(Window):
         """Build the collapsible project metadata drawer keeping name and brief inputs mounted."""
         self.project_drawer = Card(self)
         self.project_drawer.setObjectName("ProjectDrawer")
+        self.project_drawer.setAppearance(Card.Appearance.LayerAlt)
         layout = QVBoxLayout(self.project_drawer)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
@@ -413,7 +423,9 @@ class WorkbenchWindow(Window):
         brief_label = QLabel("需求摘要", self.project_drawer)
         brief_label.setObjectName("FieldLabel")
         self.brief_input = TextEdit(self.project_drawer)
+        self.brief_input.setAutoResizeEnabled(False)
         self.brief_input.setPlaceholderText("输入桌游题材、人数与核心目标")
+        self.brief_input.setMinimumHeight(56)
         self.brief_input.setMaximumHeight(82)
         grid.addWidget(name_label, 0, 0)
         grid.addWidget(self.name_input, 0, 1)
@@ -426,7 +438,7 @@ class WorkbenchWindow(Window):
         return self.project_drawer
 
     def _build_chat_panel(self) -> Card:
-        """Build the left-core AI configuration chat panel with pinned constraints and privacy strip."""
+        """Build the left AI chat panel using QTextEdit for HTML history and Fluent-Qt TextEdit for input."""
         panel = Card(self)
         panel.setObjectName("PanelCard")
         panel.setMinimumWidth(380)
@@ -478,6 +490,7 @@ class WorkbenchWindow(Window):
         compose_row.setContentsMargins(0, 0, 0, 0)
         compose_row.setSpacing(8)
         self.chat_input = TextEdit(panel)
+        self.chat_input.setAutoResizeEnabled(False)
         self.chat_input.setPlaceholderText("描述要补充或修改的配件信息")
         self.chat_input.setMinimumHeight(64)
         self.chat_input.setMaximumHeight(96)
@@ -608,8 +621,10 @@ class WorkbenchWindow(Window):
         layout.addWidget(self.quote_options_table)
 
         self.quote_option_details = TextEdit(page)
+        self.quote_option_details.setAutoResizeEnabled(False)
         self.quote_option_details.setReadOnly(True)
         self.quote_option_details.setPlaceholderText("选择方案查看规格差异与说明")
+        self.quote_option_details.setMinimumHeight(88)
         self.quote_option_details.setMaximumHeight(112)
         layout.addWidget(self.quote_option_details)
 
@@ -785,8 +800,10 @@ class WorkbenchWindow(Window):
         advanced_layout.setContentsMargins(0, 0, 0, 0)
         advanced_layout.setSpacing(4)
         self.component_specifications_input = TextEdit(self.advanced_spec_container)
+        self.component_specifications_input.setAutoResizeEnabled(False)
         self.component_specifications_input.setObjectName("MonoEditor")
         self.component_specifications_input.setPlaceholderText('{"size": "standard"}')
+        self.component_specifications_input.setMinimumHeight(64)
         self.component_specifications_input.setMaximumHeight(82)
         self.component_specifications_input.textChanged.connect(self._on_spec_json_changed)
         advanced_layout.addWidget(self.component_specifications_input)
@@ -794,8 +811,10 @@ class WorkbenchWindow(Window):
         inspector_layout.addWidget(self.advanced_spec_container)
 
         self.component_attributes_input = TextEdit(inspector)
+        self.component_attributes_input.setAutoResizeEnabled(False)
         self.component_attributes_input.setObjectName("MonoEditor")
         self.component_attributes_input.setPlaceholderText('{"custom_finish": "foil"}')
+        self.component_attributes_input.setMinimumHeight(52)
         self.component_attributes_input.setMaximumHeight(65)
         inspector_layout.addWidget(self._field_label("未计价自定义属性", inspector))
         inspector_layout.addWidget(self.component_attributes_input)

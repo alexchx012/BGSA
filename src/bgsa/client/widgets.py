@@ -2,6 +2,7 @@ from datetime import datetime
 import html
 from typing import Any, NamedTuple
 
+import fluentqt
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
@@ -232,6 +233,7 @@ class ConstraintsStripWidget(Card):
         """Initialize the constraints strip layout and empty-state indicators."""
         super().__init__(parent)
         self.setObjectName("ConstraintsStrip")
+        self.setAppearance(Card.Appearance.LayerAlt)
         self.chip_labels: list[QLabel] = []
 
         root = QVBoxLayout(self)
@@ -426,8 +428,20 @@ class QuoteOptionCardWidget(Card):
         layout.addStretch(1)
 
     def set_selected(self, selected: bool) -> None:
-        """Toggle the card visual selection state and repolish its stylesheet."""
+        """Toggle the card visual selection state using Fluent-Qt widget theme overrides."""
         self.setProperty("selected", "true" if selected else "false")
+        if selected:
+            fluentqt.set_widget_theme_overrides(
+                self,
+                {
+                    "light": {
+                        "bgLayer": PALETTE["accent_soft"],
+                        "strokeCard": PALETTE["accent"],
+                    }
+                },
+            )
+        else:
+            fluentqt.set_widget_theme_overrides(self, {})
         repolish(self)
 
     def mousePressEvent(self, event: QMouseEvent) -> None:

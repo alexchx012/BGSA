@@ -434,6 +434,9 @@ def test_quote_option_cards_row_renders_three_options_conflicts_diffs_and_select
     row.set_selected_level("standard")
     assert standard_card.property("selected") == "true"
     assert economy_card.property("selected") == "false"
+    selected_tokens = fluentqt.widget_theme_tokens(standard_card)["colors"]
+    assert selected_tokens["bgLayer"].name().upper() == PALETTE["accent_soft"]
+    assert selected_tokens["strokeCard"].name().upper() == PALETTE["accent"]
     assert selected_events == []
 
     QTest.mouseClick(premium_card, Qt.MouseButton.LeftButton)
@@ -441,6 +444,8 @@ def test_quote_option_cards_row_renders_three_options_conflicts_diffs_and_select
     assert row.selected_level == "premium"
     assert premium_card.property("selected") == "true"
     assert standard_card.property("selected") == "false"
+    unselected_tokens = fluentqt.widget_theme_tokens(standard_card)["colors"]
+    assert unselected_tokens["bgLayer"].name().upper() == PALETTE["surface"]
 
     row.clear()
     assert row.cards == {}
