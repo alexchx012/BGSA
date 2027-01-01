@@ -26,6 +26,7 @@ from fluentqt import (
     Card,
     CheckBox,
     ComboBox,
+    ContentDialog,
     Icons,
     LineEdit,
     ProgressBar,
@@ -183,7 +184,7 @@ class WorkbenchWindow(Window):
             "访问主体", self.top_bar, icon_glyph=Icons.People
         )
         self.subject_button.setMaximumWidth(180)
-        self.subject_button.setToolTip("查看当前访问主体、项目额度或切换主体")
+        self.subject_button.setToolTip("查看当前访问主体、项目额度或切换访问主体")
         self.subject_button.clicked.connect(self._switch_subject)
         layout.addWidget(self.subject_button)
 
@@ -1887,16 +1888,23 @@ class WorkbenchWindow(Window):
 
     def _switch_subject(self) -> None:
         """Open the unified Fluent-Qt subject dialog and apply the chosen switch and draft action."""
+        self.workspace.refresh_subject()
         has_current_project = (
             self.workspace.subject is not None and self.workspace.current_project is not None
         )
         dialog = SubjectDialog(self.workspace.subject, has_current_project, self)
-        if dialog.exec() != getattr(SubjectDialog, "ResultPrimary", 1):
-            return
-        mode, value, draft_decision = dialog.submission()
+        try:
+            if dialog.exec() != ContentDialog.ResultPrimary:
+                return
+            mode, value, draft_decision = dialog.submission()
+        finally:
+            if hasattr(dialog, "clear_sensitive_inputs"):
+                dialog.clear_sensitive_inputs()
+            if hasattr(dialog, "deleteLater"):
+                dialog.deleteLater()
         if not value:
             self.statusBar().showMessage(
-                "请输入客户访问密钥" if mode == "access_key" else "请输入试用主体昵称"
+                "请输入客户访问密钥" if mode == "access_key" else "请输入新访问主体展示昵称"
             )
             return
 
@@ -1908,21 +1916,17 @@ class WorkbenchWindow(Window):
         )
         try:
             if mode == "trial":
-                self.workspace.switch_to_nickname(value)
+                self.workspace.switch_to_trial_subject(value)
                 success_message = f"已切换到新的试用访问主体「{value}」"
             else:
                 self.workspace.authorize_with_key(value)
-                success_message = "客户访问密钥已兑换，访问会话已安全保存"
+                success_message = "客户访问密钥已兑换，访问主体会话已安全保存"
         except ApiError as error:
             self.statusBar().showMessage(_error_message(error))
             return
 
         if draft_decision == "discard" and previous_subject_id is not None:
-            previous_state = self.workspace.local_state_store.load_subject(previous_subject_id)
-            previous_state["drafts"] = {}
-            self.workspace.local_state_store.save_subject(previous_subject_id, previous_state)
-            if self.workspace.subject and self.workspace.subject["subject_id"] == previous_subject_id:
-                self.workspace.local_state["drafts"] = {}
+            self.workspace.clear_subject_drafts(previous_subject_id)
 
         self._refresh_projects()
         self.statusBar().showMessage(success_message)

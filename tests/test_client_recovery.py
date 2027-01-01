@@ -137,6 +137,24 @@ def test_workspace_saves_and_restores_project_drafts(tmp_path):
         }
 
 
+def _make_fake_subject_dialog(accepted: bool, mode: str, value: str, draft_decision: str):
+    """Build a lightweight SubjectDialog test double returning fixed exec and submission values."""
+
+    class FakeSubjectDialog:
+        ResultPrimary = 1
+
+        def __init__(self, _subject, _has_current_project, _parent=None):
+            pass
+
+        def exec(self):
+            return 1 if accepted else 0
+
+        def submission(self):
+            return (mode, value, draft_decision)
+
+    return FakeSubjectDialog
+
+
 @pytest.mark.parametrize(
     ("decision", "keeps_draft", "switches"),
     [("保留加密草稿", True, True), ("丢弃草稿", False, True), ("取消", True, False)],
@@ -149,20 +167,12 @@ def test_window_requires_a_draft_decision_before_switching_subject(
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class FakeSubjectDialog:
-        ResultPrimary = 1
-
-        def __init__(self, _subject, _has_current_project, _parent=None):
-            pass
-
-        def exec(self):
-            return 0 if decision == "取消" else 1
-
-        def submission(self):
-            draft_mode = "discard" if decision == "丢弃草稿" else "save"
-            return ("access_key", "valid-key", draft_mode)
-
-    monkeypatch.setattr(window_module, "SubjectDialog", FakeSubjectDialog)
+    draft_mode = "discard" if decision == "丢弃草稿" else "save"
+    monkeypatch.setattr(
+        window_module,
+        "SubjectDialog",
+        _make_fake_subject_dialog(decision != "取消", "access_key", "valid-key", draft_mode),
+    )
     with TestClient(app) as transport:
         workspace = ProjectWorkspace(
             BgsaApiClient("http://testserver", transport), credentials, local_state
@@ -202,19 +212,11 @@ def test_failed_subject_switch_does_not_discard_a_draft(tmp_path, monkeypatch):
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class FakeDiscardSubjectDialog:
-        ResultPrimary = 1
-
-        def __init__(self, _subject, _has_current_project, _parent=None):
-            pass
-
-        def exec(self):
-            return 1
-
-        def submission(self):
-            return ("access_key", "invalid-key", "discard")
-
-    monkeypatch.setattr(window_module, "SubjectDialog", FakeDiscardSubjectDialog)
+    monkeypatch.setattr(
+        window_module,
+        "SubjectDialog",
+        _make_fake_subject_dialog(True, "access_key", "invalid-key", "discard"),
+    )
     with TestClient(app) as transport:
         workspace = ProjectWorkspace(
             BgsaApiClient("http://testserver", transport), credentials, local_state
@@ -231,7 +233,7 @@ def test_failed_subject_switch_does_not_discard_a_draft(tmp_path, monkeypatch):
         window.close()
 
 
-def test_switch_to_trial_nickname_creates_new_subject_and_clears_old_draft_if_discarded(
+def test_switch_to_trial_subject_creates_new_subject_refreshes_quota_and_clears_old_draft(
     tmp_path, monkeypatch
 ):
     application = QApplication.instance() or QApplication([])
@@ -239,25 +241,20 @@ def test_switch_to_trial_nickname_creates_new_subject_and_clears_old_draft_if_di
     credentials = MemoryCredentialStore()
     local_state = InMemoryLocalStateStore()
 
-    class FakeTrialSwitchDialog:
-        ResultPrimary = 1
-
-        def __init__(self, _subject, _has_current_project, _parent=None):
-            pass
-
-        def exec(self):
-            return 1
-
-        def submission(self):
-            return ("trial", "新试用访客", "discard")
-
-    monkeypatch.setattr(window_module, "SubjectDialog", FakeTrialSwitchDialog)
+    monkeypatch.setattr(
+        window_module,
+        "SubjectDialog",
+        _make_fake_subject_dialog(True, "trial", "新试用访客", "discard"),
+    )
     with TestClient(app) as transport:
         workspace = ProjectWorkspace(
             BgsaApiClient("http://testserver", transport), credentials, local_state
         )
         workspace.open("Milo")
+        assert workspace.subject["projects_created"] == 0
+        assert workspace.subject["project_limit"] == 1
         project = workspace.create_project("Clockwork Islands", "Saved on server")
+        workspace.quote_options = {"options": [{"level": "standard"}]}
         previous_subject_id = workspace.subject["subject_id"]
         window = WorkbenchWindow(workspace)
         window.brief_input.setPlainText("Unsubmitted brief")
@@ -266,7 +263,9 @@ def test_switch_to_trial_nickname_creates_new_subject_and_clears_old_draft_if_di
 
         assert workspace.subject["subject_id"] != previous_subject_id
         assert workspace.subject["nickname"] == "新试用访客"
+        assert workspace.subject["projects_created"] == 0
         assert workspace.current_project is None
+        assert workspace.quote_options is None
         assert local_state.load_subject(previous_subject_id).get("drafts", {}) == {}
         window.close()
 

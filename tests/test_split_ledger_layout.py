@@ -576,7 +576,7 @@ def test_subject_button_opens_unified_dialog_supporting_access_key_and_trial_swi
     )
     monkeypatch.setattr(
         workspace,
-        "switch_to_nickname",
+        "switch_to_trial_subject",
         lambda nickname: seen_calls.append(("trial", nickname, "")),
     )
     monkeypatch.setattr(window, "_refresh_projects", lambda: None)

@@ -601,15 +601,23 @@ def test_subject_dialog_shows_subject_quota_switches_modes_and_toggles_draft_opt
     assert "已创建 1 / 额度 3" in dialog.quota_label.text()
     assert dialog.draft_card.isHidden() is False
     assert dialog.keep_draft_radio.isChecked() is True
+    assert dialog._primary_button is not None
+    assert dialog._primary_button.isEnabled() is False
 
     dialog.access_key_input.setText("  key-xyz  ")
+    assert dialog._primary_button.isEnabled() is True
     assert dialog.submission() == ("access_key", "key-xyz", "save")
 
     dialog.discard_draft_radio.setChecked(True)
     dialog.mode_selector.setSelectedIndex(1)
+    assert dialog._primary_button.isEnabled() is False
     dialog.nickname_input.setText("  新客户  ")
+    assert dialog._primary_button.isEnabled() is True
     assert dialog.mode_stack.currentIndex() == 1
     assert dialog.submission() == ("trial", "新客户", "discard")
+
+    dialog.clear_sensitive_inputs()
+    assert dialog.access_key_input.text() == ""
 
     dialog.close()
     dialog.deleteLater()

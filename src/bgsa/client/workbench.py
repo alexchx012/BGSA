@@ -59,10 +59,7 @@ class ProjectWorkspace:
                 started = self.api.start_session(nickname, access_key)
                 token = started["access_token"]
                 self.credentials.save(token)
-                self.subject = {
-                    "subject_id": started["subject_id"],
-                    "nickname": started["nickname"],
-                }
+                self.subject = self.api.get_subject()
             else:
                 self.subject = self.api.get_subject()
             self.offline = False
@@ -88,9 +85,29 @@ class ProjectWorkspace:
         """Exchange a customer access key for a subject session and switch active workspace state."""
         self._start_and_switch_session(access_key=access_key)
 
-    def switch_to_nickname(self, nickname: str) -> None:
+    def switch_to_trial_subject(self, nickname: str) -> None:
         """Create a new trial subject session with the given display nickname and switch to it."""
         self._start_and_switch_session(nickname=nickname)
+
+    def refresh_subject(self) -> dict[str, Any] | None:
+        """Reload current subject metadata and project quota from the server when online."""
+        if self.offline or self.subject is None or not hasattr(self.api, "get_subject"):
+            return self.subject
+        try:
+            self.subject = self.api.get_subject()
+        except ApiError:
+            return self.subject
+        self.local_state["cached_subject"] = deepcopy(self.subject)
+        self._save_local_state()
+        return self.subject
+
+    def clear_subject_drafts(self, subject_id: str) -> None:
+        """Remove all stored encrypted drafts for the specified subject identifier."""
+        subject_state = self.local_state_store.load_subject(subject_id)
+        subject_state["drafts"] = {}
+        self.local_state_store.save_subject(subject_id, subject_state)
+        if self.subject and self.subject["subject_id"] == subject_id:
+            self.local_state["drafts"] = {}
 
     def _start_and_switch_session(
         self, nickname: str | None = None, access_key: str | None = None
@@ -112,9 +129,12 @@ class ProjectWorkspace:
         self.offline = False
         self.offline_reason = None
         self.write_block_reason = None
+        self.local_state["cached_subject"] = deepcopy(self.subject)
         self.refresh_projects()
         if self.projects:
             self.select_project(self.projects[0]["project_id"])
+        self.reconcile_pending_operations()
+        self._save_local_state()
 
     def refresh_projects(self) -> list[dict[str, Any]]:
         if self.offline:
@@ -754,6 +774,8 @@ class ProjectWorkspace:
             "needs_recalculation": True,
         }
         self.quote_preview = None
+        self.quote_options = None
+        self._quote_option_operation_ids = {}
         self._pending_chat = None
         self._quote_operation_id = None
         self._quote_step_id = None

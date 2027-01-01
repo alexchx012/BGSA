@@ -1,6 +1,6 @@
 from datetime import datetime
 import html
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple
 
 import fluentqt
 from PySide6.QtCore import Qt, Signal
@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from fluentqt import (
+    Button,
     Card,
     ContentDialog,
     ContentDialogButton,
@@ -579,8 +580,19 @@ class StructuredSpecEditor(QWidget):
         self.specs_changed.emit(self.values())
 
 
+class SubjectSwitchSubmission(NamedTuple):
+    """Validated submission payload returned by SubjectDialog."""
+
+    mode: Literal["access_key", "trial"]
+    value: str
+    draft_decision: Literal["save", "discard"]
+
+
 class SubjectDialog(ContentDialog):
     """Unified Fluent-Qt dialog showing current subject info, quota, switch modes, and draft choice."""
+
+    ACCESS_KEY_TAB_INDEX = 0
+    TRIAL_TAB_INDEX = 1
 
     def __init__(
         self,
@@ -601,7 +613,38 @@ class SubjectDialog(ContentDialog):
         layout.setContentsMargins(0, 4, 0, 4)
         layout.setSpacing(12)
 
-        summary_card = Card(body)
+        layout.addWidget(self._build_summary_card(subject, body))
+
+        self.mode_selector = SelectorBar(body)
+        for text in ("客户访问密钥", "新建试用访问主体"):
+            item = SelectorBarItem()
+            item.text = text
+            self.mode_selector.addItem(item)
+        self.mode_selector.currentChanged.connect(self._on_mode_changed)
+        layout.addWidget(self.mode_selector)
+
+        self.mode_stack = QStackedWidget(body)
+        self.mode_stack.addWidget(self._build_access_key_page(self.mode_stack))
+        self.mode_stack.addWidget(self._build_trial_page(self.mode_stack))
+        layout.addWidget(self.mode_stack)
+
+        self.draft_card = self._build_draft_card(body, has_current_project)
+        layout.addWidget(self.draft_card)
+
+        self.setContent(body)
+        self._primary_button = next(
+            (btn for btn in self.findChildren(Button) if btn.text() == "确认切换"),
+            None,
+        )
+        self.access_key_input.textChanged.connect(self._sync_primary_button_state)
+        self.nickname_input.textChanged.connect(self._sync_primary_button_state)
+        self.access_key_input.returnPressed.connect(self._submit_if_ready)
+        self.nickname_input.returnPressed.connect(self._submit_if_ready)
+        self._sync_primary_button_state()
+
+    def _build_summary_card(self, subject: dict[str, Any] | None, parent: QWidget) -> Card:
+        """Build the summary card showing current access subject identity and project quota."""
+        summary_card = Card(parent)
         summary_card.setAppearance(Card.Appearance.LayerAlt)
         summary_layout = QFormLayout(summary_card)
         summary_layout.setContentsMargins(14, 12, 14, 12)
@@ -625,45 +668,32 @@ class SubjectDialog(ContentDialog):
         self.quota_label = QLabel(quota_text, summary_card)
         self.quota_label.setObjectName("FieldLabel")
 
-        summary_layout.addRow(self._label("当前主体", summary_card), self.subject_name_label)
-        summary_layout.addRow(self._label("主体标识", summary_card), self.subject_id_label)
+        summary_layout.addRow(self._label("当前访问主体", summary_card), self.subject_name_label)
+        summary_layout.addRow(self._label("访问主体标识", summary_card), self.subject_id_label)
         summary_layout.addRow(self._label("项目额度", summary_card), self.quota_label)
-        layout.addWidget(summary_card)
+        return summary_card
 
-        self.mode_selector = SelectorBar(body)
-        for text in ("客户访问密钥", "新建试用主体"):
-            item = SelectorBarItem()
-            item.text = text
-            self.mode_selector.addItem(item)
-        self.mode_selector.currentChanged.connect(self._on_mode_changed)
-        layout.addWidget(self.mode_selector)
-
-        self.mode_stack = QStackedWidget(body)
-        self.mode_stack.addWidget(self._build_access_key_page(self.mode_stack))
-        self.mode_stack.addWidget(self._build_trial_page(self.mode_stack))
-        layout.addWidget(self.mode_stack)
-
-        self.draft_card = Card(body)
-        self.draft_card.setAppearance(Card.Appearance.LayerAlt)
-        draft_layout = QVBoxLayout(self.draft_card)
+    def _build_draft_card(self, parent: QWidget, has_current_project: bool) -> Card:
+        """Build the local draft retention choice card displayed when a project is active."""
+        draft_card = Card(parent)
+        draft_card.setAppearance(Card.Appearance.LayerAlt)
+        draft_layout = QVBoxLayout(draft_card)
         draft_layout.setContentsMargins(14, 10, 14, 10)
         draft_layout.setSpacing(6)
         draft_hint = QLabel(
-            "切换主体后会清空当前界面内存数据，请选择当前本机草稿的处理方式：",
-            self.draft_card,
+            "切换访问主体后会清空当前界面内存数据，请选择本机草稿的处理方式：",
+            draft_card,
         )
         draft_hint.setObjectName("FieldLabel")
         draft_hint.setWordWrap(True)
-        self.keep_draft_radio = RadioButton("保留加密草稿（推荐，切回原主体可继续）", self.draft_card)
+        self.keep_draft_radio = RadioButton("保留加密草稿（推荐，切回原访问主体可继续）", draft_card)
         self.keep_draft_radio.setChecked(True)
-        self.discard_draft_radio = RadioButton("丢弃当前本机草稿", self.draft_card)
+        self.discard_draft_radio = RadioButton("丢弃当前本机草稿", draft_card)
         draft_layout.addWidget(draft_hint)
         draft_layout.addWidget(self.keep_draft_radio)
         draft_layout.addWidget(self.discard_draft_radio)
-        self.draft_card.setVisible(has_current_project)
-        layout.addWidget(self.draft_card)
-
-        self.setContent(body)
+        draft_card.setVisible(has_current_project)
+        return draft_card
 
     @staticmethod
     def _label(text: str, parent: QWidget) -> QLabel:
@@ -679,7 +709,7 @@ class SubjectDialog(ContentDialog):
         layout.setContentsMargins(0, 2, 0, 2)
         layout.setSpacing(6)
         hint = QLabel(
-            "输入管理员发放的客户访问密钥以兑换访问会话。密钥不会保存在本机。",
+            "输入管理员发放的客户访问密钥以兑换访问主体会话。密钥不会保存在本机。",
             page,
         )
         hint.setObjectName("MutedLabel")
@@ -697,7 +727,7 @@ class SubjectDialog(ContentDialog):
         layout.setContentsMargins(0, 2, 0, 2)
         layout.setSpacing(6)
         hint = QLabel(
-            "输入展示昵称创建并切换到新的试用访问主体（是否允许免密钥建项取决于服务端试用政策）。",
+            "输入展示昵称创建并切换到新的访问主体（是否允许免密钥建项取决于一次性试用模式）。",
             page,
         )
         hint.setObjectName("MutedLabel")
@@ -712,10 +742,32 @@ class SubjectDialog(ContentDialog):
         """Sync the stacked input form with the selected subject-switch mode."""
         if 0 <= index < self.mode_stack.count():
             self.mode_stack.setCurrentIndex(index)
+            self._sync_primary_button_state()
 
-    def submission(self) -> tuple[str, str, str]:
+    def _sync_primary_button_state(self) -> None:
+        """Enable the primary confirmation button only when the active input is non-empty."""
+        if self._primary_button is None:
+            return
+        self._primary_button.setEnabled(bool(self.submission().value))
+
+    def _submit_if_ready(self) -> None:
+        """Accept the dialog via Enter key when the active input is non-empty."""
+        if self.submission().value:
+            self.done(ContentDialog.ResultPrimary)
+
+    def clear_sensitive_inputs(self) -> None:
+        """Clear sensitive access-key text from memory before tearing down the dialog."""
+        self.access_key_input.clear()
+
+    def submission(self) -> SubjectSwitchSubmission:
         """Return the selected mode ('access_key' or 'trial'), trimmed input, and draft decision."""
-        draft_decision = "discard" if self.discard_draft_radio.isChecked() else "save"
-        if self.mode_stack.currentIndex() == 1:
-            return ("trial", self.nickname_input.text().strip(), draft_decision)
-        return ("access_key", self.access_key_input.text().strip(), draft_decision)
+        draft_decision: Literal["save", "discard"] = (
+            "discard" if self.discard_draft_radio.isChecked() else "save"
+        )
+        if self.mode_stack.currentIndex() == self.TRIAL_TAB_INDEX:
+            return SubjectSwitchSubmission(
+                "trial", self.nickname_input.text().strip(), draft_decision
+            )
+        return SubjectSwitchSubmission(
+            "access_key", self.access_key_input.text().strip(), draft_decision
+        )
