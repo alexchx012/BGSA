@@ -202,21 +202,17 @@ class WorkbenchWindow(QMainWindow):
         self.quote_status_label = QLabel("选择配置项目后查看报价状态。")
         self.quote_status_label.setWordWrap(True)
         layout.addWidget(self.quote_status_label)
-        self.quote_rule_version_label = QLabel("当前报价规则版本：simulated-v1")
-        self.quote_rule_version_label.setWordWrap(True)
-        layout.addWidget(self.quote_rule_version_label)
-
         self.preview_quote_button = PrimaryPushButton("预览报价")
         self.preview_quote_button.clicked.connect(self._preview_quote)
         layout.addWidget(self.preview_quote_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.confirm_quote_button = PushButton("确认并保存报价")
+        self.confirm_quote_button = PushButton("保存本次报价")
         self.confirm_quote_button.clicked.connect(self._confirm_quote)
         self.confirm_quote_button.setEnabled(False)
         layout.addWidget(self.confirm_quote_button, alignment=Qt.AlignmentFlag.AlignLeft)
 
-        self.quote_history_table = QTableWidget(0, 5)
+        self.quote_history_table = QTableWidget(0, 4)
         self.quote_history_table.setHorizontalHeaderLabels(
-            ["报价时间", "规则版本", "整批总价", "平均单套价", "状态"]
+            ["报价时间", "整批总价", "平均单套价", "状态"]
         )
         self.quote_history_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.quote_history_table.itemSelectionChanged.connect(self._show_selected_quote)
@@ -648,7 +644,7 @@ class WorkbenchWindow(QMainWindow):
             return
         self._show_quote_details(preview)
         self.quote_status_label.setText(
-            f"模拟报价预览 · 规则 {preview['rule_version']} · 未保存 · "
+            "报价预览 · 未保存 · "
             f"{'部分报价' if preview.get('is_partial') else '完整报价'} · "
             f"整批 {_format_money(preview['total_fen'])} · "
             f"平均单套 {_format_money(preview['per_set_fen'])}"
@@ -666,7 +662,7 @@ class WorkbenchWindow(QMainWindow):
             self.statusBar().showMessage(_error_message(error))
             return
         self._show_quotes()
-        self.statusBar().showMessage("报价版本已保存到服务端")
+        self.statusBar().showMessage("报价已保存到服务端")
 
     def _preview_quote_options(self) -> None:
         self.quote_options_table.setRowCount(0)
@@ -789,7 +785,7 @@ class WorkbenchWindow(QMainWindow):
         self._refresh_changes()
         self._show_quotes()
         self.statusBar().showMessage(
-            f"已应用{option['label']}方案并保存规则 {quote['rule_version']} 报价，可在变更记录中撤销"
+            f"已应用{option['label']}方案并保存报价，可在变更记录中撤销"
         )
 
     def _read_option_budget(self) -> int | None:
@@ -821,10 +817,6 @@ class WorkbenchWindow(QMainWindow):
         blockers = quote_state.get("blocking_fields", [])
         current_quote = quote_state.get("current_quote")
         history = quote_state.get("history", [])
-        active_rule_version = quote_state.get("current_rule_version", "simulated-v1")
-        self.quote_rule_version_label.setText(
-            f"当前报价规则版本：{active_rule_version}。每条历史报价保留其创建时的版本。"
-        )
         if blockers:
             descriptions = [
                 f"{item['component_name']}缺少{item['label']}" for item in blockers
@@ -832,12 +824,11 @@ class WorkbenchWindow(QMainWindow):
             self.quote_status_label.setText("暂不能生成新报价。" + "；".join(descriptions))
         elif current_quote:
             self.quote_status_label.setText(
-                f"当前{'部分' if current_quote.get('is_partial') else '完整'}模拟报价 "
-                f"{_format_money(current_quote['total_fen'])} · "
-                f"规则 {current_quote['rule_version']} · {current_quote['created_at']}"
+                f"当前{'部分' if current_quote.get('is_partial') else '完整'}报价 "
+                f"{_format_money(current_quote['total_fen'])} · {current_quote['created_at']}"
             )
         elif history:
-            self.quote_status_label.setText("最新报价不对应当前配置，请重新预览并确认。")
+            self.quote_status_label.setText("最新报价不对应当前配置，请重新预览并保存。")
         else:
             self.quote_status_label.setText("当前配置尚无已保存报价。")
 
@@ -848,7 +839,6 @@ class WorkbenchWindow(QMainWindow):
         for row, quote in enumerate(history):
             values = [
                 quote["created_at"],
-                quote["rule_version"],
                 _format_money(quote["total_fen"]),
                 _format_money(quote["per_set_fen"]),
                 (

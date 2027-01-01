@@ -17,21 +17,31 @@ def test_customer_can_preview_confirm_and_view_quote_history():
     workspace.bom = {"production_set_count": 1000, "items": []}
     window = WorkbenchWindow(workspace)
 
+    assert window.confirm_quote_button.text() == "保存本次报价"
+    assert window.quote_history_table.columnCount() == 4
+    assert [
+        window.quote_history_table.horizontalHeaderItem(index).text()
+        for index in range(window.quote_history_table.columnCount())
+    ] == ["报价时间", "整批总价", "平均单套价", "状态"]
+
     window.preview_quote_button.click()
 
     assert "报价预览" in window.quote_status_label.text()
+    assert "模拟" not in window.quote_status_label.text()
+    assert "simulated-v1" not in window.quote_status_label.text()
     assert window.confirm_quote_button.isEnabled()
     assert window.quote_history_table.rowCount() == 0
 
     window.confirm_quote_button.click()
 
     assert window.quote_history_table.rowCount() == 1
-    assert window.quote_history_table.item(0, 2).text() == "¥1,234.56"
-    assert window.quote_history_table.item(0, 4).text() == "当前报价"
-    assert "当前报价规则版本：simulated-v1" in window.quote_rule_version_label.text()
+    assert window.quote_history_table.item(0, 1).text() == "¥1,234.56"
+    assert window.quote_history_table.item(0, 3).text() == "当前报价"
+    assert "模拟" not in window.quote_status_label.text()
+    assert "simulated-v1" not in window.quote_status_label.text()
     assert window.quote_detail_table.rowCount() == 1
     assert window.quote_detail_table.item(0, 6).text() == "¥1,234.56"
-    assert window.statusBar().currentMessage() == "报价版本已保存到服务端"
+    assert window.statusBar().currentMessage() == "报价已保存到服务端"
     assert api.create_request["operation_id"]
     assert api.create_request["step_id"]
     window.close()
@@ -93,7 +103,7 @@ def test_other_component_form_collects_unit_customer_price_and_explicit_exclusio
     }
     window = WorkbenchWindow(workspace)
     assert window.bom_table.item(0, 6).text() == "客户提供 0.08 CNY/box"
-    assert window.quote_history_table.item(0, 4).text() == "历史部分报价"
+    assert window.quote_history_table.item(0, 3).text() == "历史部分报价"
     assert "已排除" in window.quote_detail_table.item(0, 7).text()
 
     window.component_category.setCurrentText("其他配件")
