@@ -135,9 +135,21 @@ BGSA 采用**需求收敛先行 + 垂直切片增量交付 + 外部行为测试�
    - 完成单机 Docker Compose（Caddy + FastAPI + PostgreSQL 16）与 Windows x64 PyInstaller 打包链路，增加真实 PostgreSQL 16 授权与报价历史验收用例（#39、#42）。
    - 通过专项重构 Issue #43 复核并收敛服务端/客户端重复逻辑与测试语义，随后对桌面客户端与管理控制台完成“印刷账本”视觉体系与交互排版统一。
 
-### 4.2 关键技术决策索引（ADR）
+### 4.2 架构与关键技术决策记录（GitHub Project / Issues 为主，ADR 为辅）
 
-项目将核心架构与领域决策按规范记录于 `docs/adr/`，说明取舍背景、替代方案与影响结果：
+BGSA 的架构与产品技术决策以 GitHub Project 看板及仓库的 41 项完整 [GitHub Issues](https://github.com/alexchx012/BGSA/issues?q=is%3Aissue)（#3–#43，均已完成关闭）为主体记录，以 `docs/adr/` 中的 4 篇 ADR 为辅对跨切片关键约束做集中沉淀：
+
+#### 主体决策记录：GitHub Project 与 Issues（#3–#43）
+
+| Issue 区间 | 主题范围 | 决策与记录内容 |
+| --- | --- | --- |
+| [#3](https://github.com/alexchx012/BGSA/issues/3) | 交付规格决策地图（Wayfinder） | 从询价到报价的全局架构与交付决策总索引。 |
+| [#4–#25](https://github.com/alexchx012/BGSA/issues?q=is%3Aissue+is%3Aclosed) | 22 项专项架构与领域决策议题 | 逐项论证并敲定 Qt Widgets vs Qt Quick（#4）、匿名访问主体与密钥（#5、#15）、BOM 规格与目录外配件（#6、#19–#21）、并发版本与幂等恢复（#7、#17、#22、#23）、工具循环与模型评估（#8、#14）、确定性报价与三档方案（#9–#11）、Windows 打包与兼容性（#12、#13、#16、#18）、管理员隐私诊断边界（#24）及领域持久化与 HTTP 契约（#25）。 |
+| [#26](https://github.com/alexchx012/BGSA/issues/26) | 完整规格收敛主单 | 汇总 #3–#25 全部已接受决策，形成统一规格与验收门槛（对应 [wayfinder-complete-spec.md](specs/wayfinder-complete-spec.md)）。 |
+| [#27–#40](https://github.com/alexchx012/BGSA/issues?q=is%3Aissue+is%3Aclosed) | 14 项垂直切片实施与交付记录 | 覆盖试用、BOM、变更冲突、标准/部分报价、AI 对话、三档方案、管理授权、规则版本、客户端恢复、隐私诊断、固定回归与模型评估、云端部署打包及交付文档的完整实施与验收标准。 |
+| [#41–#43](https://github.com/alexchx012/BGSA/issues?q=is%3Aissue+is%3Aclosed) | 后期安全收紧、部署验收与重构记录 | 结构化 LLM 响应与防注入加固（#41）、首次短期生产部署与报价体验验收（#42）、重复逻辑与测试语义收敛（#43）。 |
+
+#### 辅助沉淀记录：ADR 文档（`docs/adr/`）
 
 | ADR 编号 | 决策主题 | 核心结论 |
 | --- | --- | --- |
