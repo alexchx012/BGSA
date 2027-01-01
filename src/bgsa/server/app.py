@@ -67,6 +67,7 @@ from bgsa.server.quotes import (
     DEFAULT_RULE_VERSION,
     calculate_quote,
     default_quote_rules,
+    excluded_quote_item_view,
     normalize_quote_rules,
     quote_blockers,
     quote_input_snapshot,
@@ -319,6 +320,43 @@ def create_deepseek_model() -> ChatOpenAI:
 def subject_status(session: Session, subject_id: str) -> str:
     record = session.get(SubjectAccess, subject_id)
     return record.status if record is not None else "active"
+
+
+def build_quote_options_or_raise(
+    bom: dict,
+    rules: dict,
+    rule_version: str,
+    hard_constraints: dict,
+    budget_total_fen: int | None,
+) -> dict:
+    try:
+        result = build_quote_options(
+            bom, rules, rule_version, hard_constraints, budget_total_fen
+        )
+    except ValueError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "quote_options_invalid", "message": str(error)},
+        ) from error
+    if result["blocking_fields"]:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "quote_blocked", "blocking_fields": result["blocking_fields"]},
+        )
+    return result
+
+
+def ensure_current_quote_rule_draft(
+    state: QuoteRuleState, draft: QuoteRuleDraft
+) -> None:
+    if draft.based_on_version != state.current_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "quote_rule_draft_outdated",
+                "current_version": state.current_version,
+            },
+        )
 
 
 def cleanup_expired_diagnostics(session: Session, now: datetime | None = None) -> int:
@@ -1213,15 +1251,14 @@ def create_app(
             rule_state.current_version if rule_state is not None else DEFAULT_RULE_VERSION
         )
         current_quote = session.get(Quote, current_quote_id) if current_quote_id else None
-        if (
-            current_quote is not None
-            and (
-                current_quote.project_id != project.id
-                or current_quote.rule_version != current_rule_version
-                or current_quote.input_snapshot != current_snapshot
-                or blocking_fields
-            )
-        ):
+        current_quote_is_valid = quote_is_current(
+            current_quote,
+            project.id,
+            current_rule_version,
+            current_snapshot,
+            blocking_fields,
+        )
+        if not current_quote_is_valid:
             current_quote = None
 
         quote_history = session.scalars(
@@ -1296,24 +1333,13 @@ def create_app(
         )
         published = session.get(QuoteRuleVersion, rule_version)
         rules = published.rules if published is not None else default_quote_rules()
-        try:
-            result = build_quote_options(
-                project_bom(project),
-                rules,
-                rule_version,
-                payload.hard_constraints,
-                payload.budget_total_fen,
-            )
-        except ValueError as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"code": "quote_options_invalid", "message": str(error)},
-            ) from error
-        if result["blocking_fields"]:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"code": "quote_blocked", "blocking_fields": result["blocking_fields"]},
-            )
+        result = build_quote_options_or_raise(
+            project_bom(project),
+            rules,
+            rule_version,
+            payload.hard_constraints,
+            payload.budget_total_fen,
+        )
         return {
             "project_version": project.version,
             "rule_version": rule_version,
@@ -1374,24 +1400,13 @@ def create_app(
                     "current_rule_version": rule_version,
                 },
             )
-        try:
-            result = build_quote_options(
-                project_bom(project),
-                rules,
-                rule_version,
-                payload.hard_constraints,
-                payload.budget_total_fen,
-            )
-        except ValueError as error:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"code": "quote_options_invalid", "message": str(error)},
-            ) from error
-        if result["blocking_fields"]:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail={"code": "quote_blocked", "blocking_fields": result["blocking_fields"]},
-            )
+        result = build_quote_options_or_raise(
+            project_bom(project),
+            rules,
+            rule_version,
+            payload.hard_constraints,
+            payload.budget_total_fen,
+        )
         option = next(option for option in result["options"] if option["level"] == level)
         if option["budget_conflict"] and not payload.accept_budget_conflict:
             raise HTTPException(
@@ -1414,17 +1429,8 @@ def create_app(
 
         def save_quote(session: Session, project_version: int) -> None:
             session.add(
-                Quote(
-                    id=quote_id,
-                    project_id=project.id,
-                    project_version=project_version,
-                    rule_version=calculated["rule_version"],
-                    currency=calculated["currency"],
-                    total_fen=calculated["total_fen"],
-                    per_set_fen=calculated["per_set_fen"],
-                    input_snapshot=calculated["input_snapshot"],
-                    line_items=calculated["line_items"],
-                    created_at=created_at,
+                quote_record(
+                    quote_id, project.id, project_version, calculated, created_at
                 )
             )
 
@@ -1504,17 +1510,8 @@ def create_app(
 
         def save_quote(session: Session, project_version: int) -> None:
             session.add(
-                Quote(
-                    id=quote_id,
-                    project_id=project.id,
-                    project_version=project_version,
-                    rule_version=calculated["rule_version"],
-                    currency=calculated["currency"],
-                    total_fen=calculated["total_fen"],
-                    per_set_fen=calculated["per_set_fen"],
-                    input_snapshot=calculated["input_snapshot"],
-                    line_items=calculated["line_items"],
-                    created_at=created_at,
+                quote_record(
+                    quote_id, project.id, project_version, calculated, created_at
                 )
             )
 
@@ -1654,11 +1651,12 @@ def create_app(
                 ConversationMessage.project_id == project_id,
                 ConversationMessage.id != user_record.id,
             )
-            .order_by(ConversationMessage.created_at, ConversationMessage.id)
-        )
+            .order_by(ConversationMessage.created_at.desc(), ConversationMessage.id.desc())
+            .limit(12)
+        ).all()
         history = [
             {"role": record.role, "content": record.content}
-            for record in history_records
+            for record in reversed(history_records)
         ]
         tool_write_count = 0
 
@@ -1667,12 +1665,12 @@ def create_app(
         project_content = project.content if isinstance(project.content, dict) else {}
         current_quote_id = project_content.get("current_quote_id")
         current_quote = session.get(Quote, current_quote_id) if current_quote_id else None
-        current_quote_is_valid = (
-            current_quote is not None
-            and current_quote.project_id == project.id
-            and current_quote.rule_version == quote_rule_state.current_version
-            and current_quote.input_snapshot == quote_input_snapshot(current_bom)
-            and not quote_blockers(current_bom)
+        current_quote_is_valid = quote_is_current(
+            current_quote,
+            project.id,
+            quote_rule_state.current_version,
+            quote_input_snapshot(current_bom),
+            quote_blockers(current_bom),
         )
         turn = ChatTurn(
             project.version,
@@ -1687,7 +1685,7 @@ def create_app(
             "project_version": project.version,
             "quote_rule_version": quote_rule_state.current_version,
             "bom": current_bom,
-            "history": history[-12:],
+            "history": history,
             "current_user_message": payload.message,
         }
         session.commit()
@@ -1705,10 +1703,11 @@ def create_app(
                 return {"error": "project_not_found"}, False
             project = current_project
             if name == "read_configuration":
+                bom = project_bom(project)
                 return {
                     "project_version": project.version,
-                    "bom": project_bom(project),
-                    "quote_blockers": quote_blockers(project_bom(project)),
+                    "bom": bom,
+                    "quote_blockers": quote_blockers(bom),
                 }, False
             if name == "preview_quote":
                 bom = project_bom(project)
@@ -2094,17 +2093,9 @@ def create_app(
             "name": project.name,
             "content": deepcopy(project.content) if isinstance(project.content, dict) else {},
         }
-        later_records = session.scalars(
-            select(ConfigurationChange).where(
-                ConfigurationChange.project_id == project.id,
-                ConfigurationChange.version > change_version,
-            )
+        later_paths = configuration_change_paths_after(
+            session, project.id, change_version
         )
-        later_paths = [
-            change["path"]
-            for record in later_records
-            for change in record.changes
-        ]
         conflict_fields = []
         current_values = {}
         for change in original.changes:
@@ -2242,14 +2233,7 @@ def create_app(
                 detail={"code": "quote_rules_invalid", "reason": str(error)},
             ) from error
         draft = session.get(QuoteRuleDraft, 1)
-        if draft.based_on_version != state.current_version:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "quote_rule_draft_outdated",
-                    "current_version": state.current_version,
-                },
-            )
+        ensure_current_quote_rule_draft(state, draft)
         draft.rules = rules
         draft.updated_at = utc_now()
         draft.preview_hash = None
@@ -2268,14 +2252,7 @@ def create_app(
     ):
         state = ensure_quote_rule_state(session)
         draft = session.get(QuoteRuleDraft, 1)
-        if draft.based_on_version != state.current_version:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "quote_rule_draft_outdated",
-                    "current_version": state.current_version,
-                },
-            )
+        ensure_current_quote_rule_draft(state, draft)
         current_version = session.get(QuoteRuleVersion, state.current_version)
         examples = payload.examples or [default_quote_preview_example()]
         previews = []
@@ -2327,14 +2304,7 @@ def create_app(
         admin, _ = current
         state = ensure_quote_rule_state(session)
         draft = session.get(QuoteRuleDraft, 1)
-        if draft.based_on_version != state.current_version:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "quote_rule_draft_outdated",
-                    "current_version": state.current_version,
-                },
-            )
+        ensure_current_quote_rule_draft(state, draft)
         if draft.preview_hash != quote_rule_preview_fingerprint(
             draft.rules, state.current_version
         ):
@@ -2399,12 +2369,14 @@ def create_app(
         current: tuple[AdminAccount, AdminSession] = Depends(changed_admin),
         session: Session = Depends(session_dependency),
     ):
-        subjects = session.scalars(select(Subject).order_by(Subject.created_at.desc()))
+        rows = session.execute(
+            select(Subject, AccessKey, SubjectAccess)
+            .outerjoin(AccessKey, AccessKey.subject_id == Subject.id)
+            .outerjoin(SubjectAccess, SubjectAccess.subject_id == Subject.id)
+            .order_by(Subject.created_at.desc())
+        )
         result = []
-        for subject in subjects:
-            access_key = session.scalar(
-                select(AccessKey).where(AccessKey.subject_id == subject.id)
-            )
+        for subject, access_key, access_state in rows:
             key_summary = (
                 AdminAccessKeySummary(key_id=access_key.id, status=access_key.status)
                 if access_key
@@ -2415,7 +2387,7 @@ def create_app(
                     subject_id=subject.id,
                     project_limit=subject.project_limit,
                     projects_created=subject.projects_created,
-                    status=subject_status(session, subject.id),
+                    status=access_state.status if access_state else "active",
                     created_at=subject.created_at.isoformat(),
                     access_key=key_summary,
                 )
@@ -2486,26 +2458,40 @@ def create_app(
             return []
 
         rule_state = ensure_quote_rule_state(session)
-        project_ids = [project.id for project in projects]
-        quotes = session.scalars(
-            select(Quote)
-            .where(Quote.project_id.in_(project_ids))
-            .order_by(Quote.created_at.desc())
-        ).all()
+        quote_ids = {
+            project.content.get("current_quote_id")
+            for project in projects
+            if isinstance(project.content, dict)
+            and isinstance(project.content.get("current_quote_id"), str)
+        }
+        quotes = session.scalars(select(Quote).where(Quote.id.in_(quote_ids))).all()
         quotes_by_id = {quote.id: quote for quote in quotes}
         summaries = []
         for project in projects:
             content = project.content if isinstance(project.content, dict) else {}
-            current_quote = quotes_by_id.get(content.get("current_quote_id"))
-            if current_quote is None:
+            referenced_quote = quotes_by_id.get(content.get("current_quote_id"))
+            current_quote = (
+                referenced_quote
+                if referenced_quote is not None and referenced_quote.project_id == project.id
+                else None
+            )
+            if referenced_quote is None:
                 quote_status = "none"
-            elif (
-                current_quote.rule_version == rule_state.current_version
-                and current_quote.input_snapshot == quote_input_snapshot(project_bom(project))
-            ):
-                quote_status = "current"
-            else:
+            elif current_quote is None:
                 quote_status = "outdated"
+            else:
+                bom = project_bom(project)
+                quote_status = (
+                    "current"
+                    if quote_is_current(
+                        current_quote,
+                        project.id,
+                        rule_state.current_version,
+                        quote_input_snapshot(bom),
+                        quote_blockers(bom),
+                    )
+                    else "outdated"
+                )
             summaries.append(
                 AdminProjectSummary(
                     project_id=project.id,
@@ -2738,6 +2724,8 @@ def publish_quote_rules(
         published_at=utc_now(),
         source_version=source_version,
     )
+    session.add(published)
+    session.flush()
     state.current_version = next_version
     draft = session.get(QuoteRuleDraft, 1)
     if draft is None:
@@ -2754,7 +2742,6 @@ def publish_quote_rules(
         draft.updated_at = utc_now()
         draft.preview_hash = None
         draft.previewed_at = None
-    session.add(published)
     session.commit()
     session.refresh(published)
     return published
@@ -2887,18 +2874,47 @@ def project_view(project: Project) -> ProjectView:
     return ProjectView(**summary.model_dump(), content=project.content)
 
 
+def quote_record(
+    quote_id: str,
+    project_id: str,
+    project_version: int,
+    calculated: dict[str, Any],
+    created_at: datetime,
+) -> Quote:
+    return Quote(
+        id=quote_id,
+        project_id=project_id,
+        project_version=project_version,
+        rule_version=calculated["rule_version"],
+        currency=calculated["currency"],
+        total_fen=calculated["total_fen"],
+        per_set_fen=calculated["per_set_fen"],
+        input_snapshot=calculated["input_snapshot"],
+        line_items=calculated["line_items"],
+        created_at=created_at,
+    )
+
+
+def quote_is_current(
+    quote: Quote | None,
+    project_id: str,
+    rule_version: str,
+    input_snapshot: dict[str, Any],
+    blocking_fields: list[dict[str, str]],
+) -> bool:
+    return (
+        quote is not None
+        and quote.project_id == project_id
+        and quote.rule_version == rule_version
+        and quote.input_snapshot == input_snapshot
+        and not blocking_fields
+    )
+
+
 def quote_view(quote: Quote, is_current: bool) -> dict[str, Any]:
     production_set_count = quote.input_snapshot["production_set_count"]
     excluded_items = [
-        {
-            "entry_id": item["entry_id"],
-            "category": item["category"],
-            "name": item["name"],
-            "quantity_per_set": item["quantity_per_set"],
-            "quantity_unit": item.get("quantity_unit", "piece"),
-            "total_quantity": item["quantity_per_set"] * production_set_count,
-            "reason": "客户明确排除于本次报价",
-        }
+        excluded_quote_item_view(item, production_set_count)
         for item in quote.input_snapshot.get("items", [])
         if item.get("excluded_from_quote", False)
     ]
@@ -2946,7 +2962,7 @@ def project_bom(project: Project) -> dict:
 
 
 def content_with_bom(content: dict | None, bom: dict) -> dict:
-    updated_content = deepcopy(content) if isinstance(content, dict) else {}
+    updated_content = dict(content) if isinstance(content, dict) else {}
     items = [
         {key: value for key, value in item.items() if key != "total_quantity"}
         for item in bom["items"]
@@ -3130,17 +3146,11 @@ def build_version_conflict(
     }
     requested_changes = diff_project_values(current_snapshot, proposed_snapshot)
     requested_paths = [change["path"] for change in requested_changes]
-    later_records = session.scalars(
-        select(ConfigurationChange).where(
-            ConfigurationChange.project_id == project.id,
-            ConfigurationChange.version > expected_version,
-        )
+    later_paths = (
+        configuration_change_paths_after(session, project.id, expected_version)
+        if requested_paths and expected_version < project.version
+        else []
     )
-    later_paths = [
-        change["path"]
-        for record in later_records
-        for change in record.changes
-    ]
     conflicts = sorted(
         path
         for path in requested_paths
@@ -3162,6 +3172,18 @@ def build_version_conflict(
             "conflict_fields": conflicts,
         },
     )
+
+
+def configuration_change_paths_after(
+    session: Session, project_id: str, version: int
+) -> list[str]:
+    change_sets = session.scalars(
+        select(ConfigurationChange.changes).where(
+            ConfigurationChange.project_id == project_id,
+            ConfigurationChange.version > version,
+        )
+    )
+    return [change["path"] for changes in change_sets for change in changes]
 
 
 def diff_project_values(before: Any, after: Any, path: str = "") -> list[dict]:

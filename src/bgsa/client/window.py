@@ -650,7 +650,7 @@ class WorkbenchWindow(QMainWindow):
             f"平均单套 {_format_money(preview['per_set_fen'])}"
         )
         self.confirm_quote_button.setEnabled(True)
-        self.statusBar().showMessage("报价预览已生成，确认后才会保存为报价版本")
+        self.statusBar().showMessage("报价预览已生成，保存本次报价后会写入历史")
 
     def _confirm_quote(self) -> None:
         try:

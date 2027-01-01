@@ -31,6 +31,7 @@ def test_customer_can_preview_confirm_and_view_quote_history():
     assert "simulated-v1" not in window.quote_status_label.text()
     assert window.confirm_quote_button.isEnabled()
     assert window.quote_history_table.rowCount() == 0
+    assert window.statusBar().currentMessage() == "报价预览已生成，保存本次报价后会写入历史"
 
     window.confirm_quote_button.click()
 
