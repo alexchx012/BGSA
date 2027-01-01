@@ -3,7 +3,7 @@ from typing import Any
 
 from bgsa.server.quotes import (
     SPECIFICATION_FACTORS,
-    calculate_quote,
+    _calculate_quote_with_normalized_rules,
     normalize_quote_rules,
     quote_blockers,
 )
@@ -43,9 +43,8 @@ def build_quote_options(
         return {"blocking_fields": blockers, "options": []}
 
     options = []
-    standard_bom = deepcopy(bom)
     for level in OPTION_LEVELS:
-        candidate_bom = deepcopy(standard_bom)
+        candidate_bom = deepcopy(bom)
         changes = []
         if level != "standard":
             changes = _apply_level(
@@ -55,7 +54,9 @@ def build_quote_options(
                 constraints,
             )
 
-        quote = calculate_quote(candidate_bom, normalized_rules, rule_version)
+        quote = _calculate_quote_with_normalized_rules(
+            candidate_bom, normalized_rules, rule_version
+        )
         options.append(
             _quote_option(
                 level,
@@ -66,7 +67,9 @@ def build_quote_options(
             )
         )
 
-    standard_total = options[1]["total_fen"]
+    standard_total = next(
+        option["total_fen"] for option in options if option["level"] == "standard"
+    )
     for option in options:
         difference = option["total_fen"] - standard_total
         option["difference_from_standard_fen"] = difference

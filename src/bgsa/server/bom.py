@@ -126,8 +126,7 @@ def normalized_component(payload: ComponentInput, production_set_count: int) -> 
     quantity_per_set, quantity_unit = _normalized_quantity(
         payload.category, payload.quantity_per_set, payload.quantity_unit
     )
-    if payload.category != "other" and payload.excluded_from_quote:
-        raise ValueError("只有其他配件可以明确排除于报价")
+    _validate_excluded_from_quote(payload.category, payload.excluded_from_quote)
     return {
         "category": payload.category,
         "name": payload.name,
@@ -159,10 +158,16 @@ def normalized_component_patch(entry: dict, changes: dict, production_set_count:
         updated["customer_unit_price"] = _normalized_customer_unit_price(
             changes["customer_unit_price"]
         )
-    if entry["category"] != "other" and updated.get("excluded_from_quote"):
-        raise ValueError("只有其他配件可以明确排除于报价")
+    _validate_excluded_from_quote(
+        entry["category"], updated.get("excluded_from_quote", False)
+    )
     updated["total_quantity"] = production_set_count * updated["quantity_per_set"]
     return updated
+
+
+def _validate_excluded_from_quote(category: str, excluded: bool | None) -> None:
+    if category != "other" and excluded:
+        raise ValueError("只有其他配件可以明确排除于报价")
 
 
 def _normalized_quantity(category: str, quantity: int, unit: str) -> tuple[int, str]:

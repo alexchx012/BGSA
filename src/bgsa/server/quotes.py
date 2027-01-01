@@ -87,8 +87,7 @@ def quote_blockers(bom: dict[str, Any]) -> list[dict[str, str]]:
         blockers.append({"component_name": "项目", "field": "items", "label": "至少添加一项配件"})
         return blockers
 
-    included_items = [item for item in items if not item.get("excluded_from_quote", False)]
-    if not included_items:
+    if not any(not item.get("excluded_from_quote", False) for item in items):
         blockers.append(
             {"component_name": "项目", "field": "included_items", "label": "至少保留一项计价配件"}
         )
@@ -222,6 +221,18 @@ def normalize_quote_rules(rules: Any) -> dict[str, Any]:
     }
 
 
+def excluded_quote_item_view(item: dict[str, Any], production_set_count: int) -> dict[str, Any]:
+    return {
+        "entry_id": item["entry_id"],
+        "category": item["category"],
+        "name": item["name"],
+        "quantity_per_set": item["quantity_per_set"],
+        "quantity_unit": item.get("quantity_unit", "piece"),
+        "total_quantity": item["quantity_per_set"] * production_set_count,
+        "reason": "客户明确排除于本次报价",
+    }
+
+
 def calculate_quote(
     bom: dict[str, Any],
     rules: dict[str, Any] | None = None,
@@ -232,6 +243,12 @@ def calculate_quote(
         raise ValueError("报价阻塞字段尚未补齐")
 
     active_rules = normalize_quote_rules(rules or default_quote_rules())
+    return _calculate_quote_with_normalized_rules(bom, active_rules, rule_version)
+
+
+def _calculate_quote_with_normalized_rules(
+    bom: dict[str, Any], active_rules: dict[str, Any], rule_version: str
+) -> dict[str, Any]:
     input_snapshot = quote_input_snapshot(bom)
     production_set_count = input_snapshot["production_set_count"]
     tier_segments = _production_tier_segments(
@@ -248,15 +265,7 @@ def calculate_quote(
         quantity_per_set = item["quantity_per_set"]
         total_quantity = quantity_per_set * production_set_count
         if item.get("excluded_from_quote", False):
-            excluded = {
-                "entry_id": item["entry_id"],
-                "category": item["category"],
-                "name": item["name"],
-                "quantity_per_set": quantity_per_set,
-                "quantity_unit": item["quantity_unit"],
-                "total_quantity": total_quantity,
-                "reason": "客户明确排除于本次报价",
-            }
+            excluded = excluded_quote_item_view(item, production_set_count)
             excluded_items.append(excluded)
             line_items.append(
                 {
