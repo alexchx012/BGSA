@@ -1,0 +1,419 @@
+from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QApplication
+from qfluentwidgets import setThemeColor
+
+PALETTE: dict[str, str] = {
+    "canvas": "#F2F0EB",
+    "surface": "#FCFBF8",
+    "surface_alt": "#EAE7DF",
+    "surface_hover": "#E3DFD5",
+    "border": "#D4CFC4",
+    "border_subtle": "#E6E2D8",
+    "border_strong": "#B5AEA0",
+    "ink": "#171614",
+    "ink_secondary": "#4A4741",
+    "ink_muted": "#767168",
+    "primary_fill": "#1C1B18",
+    "primary_hover": "#302E2A",
+    "primary_text": "#FCFBF8",
+    "accent": "#B83B22",
+    "accent_hover": "#992F1A",
+    "accent_soft": "#F8ECE9",
+    "accent_border": "#DFB3A8",
+    "success": "#24593B",
+    "success_soft": "#EAF2EC",
+    "success_border": "#BBD4C3",
+    "warning": "#8C5412",
+    "warning_soft": "#F9EFE0",
+    "warning_border": "#DFC59C",
+    "danger": "#A4281D",
+    "danger_soft": "#FAEAE7",
+    "danger_border": "#E3B4AD",
+}
+
+UI_FONT_FAMILY = "Microsoft YaHei UI"
+UI_FONT_STACK = '"Microsoft YaHei UI", "Segoe UI", sans-serif'
+MONO_FONT_STACK = '"Cascadia Mono", "Consolas", "SFMono-Regular", monospace'
+
+
+def build_workbench_qss() -> str:
+    """Build the Heidelberg Press-Proof Ledger Qt stylesheet for the client workbench."""
+    p = PALETTE
+    return f"""
+QMainWindow, QDialog {{
+    background-color: {p['canvas']};
+    color: {p['ink']};
+    font-family: {UI_FONT_STACK};
+    font-size: 13px;
+}}
+
+QWidget {{
+    color: {p['ink']};
+    font-family: {UI_FONT_STACK};
+    font-size: 13px;
+}}
+
+QToolBar#TopToolbar {{
+    background-color: {p['surface']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+    spacing: 8px;
+    padding: 6px 12px;
+}}
+
+QLabel#BrandMark {{
+    color: {p['primary_fill']};
+    font-family: {MONO_FONT_STACK};
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    padding: 2px 6px 2px 8px;
+    border-left: 3px solid {p['accent']};
+}}
+
+QLabel#ToolbarDivider {{
+    background-color: {p['border']};
+    min-width: 1px;
+    max-width: 1px;
+    margin: 4px 2px;
+}}
+
+QStatusBar {{
+    background-color: {p['surface']};
+    border-top: 1px solid {p['border']};
+    color: {p['ink_secondary']};
+    font-size: 12px;
+    padding: 2px 8px;
+}}
+
+QStatusBar::item {{
+    border: none;
+}}
+
+QLabel#BetaBadge {{
+    background-color: {p['warning_soft']};
+    color: {p['warning']};
+    border: 1px solid {p['warning_border']};
+    border-radius: 2px;
+    padding: 2px 7px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#ConnectionBadge {{
+    background-color: {p['success_soft']};
+    color: {p['success']};
+    border: 1px solid {p['success_border']};
+    border-radius: 2px;
+    padding: 2px 7px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#ConnectionBadge[state="ok"] {{
+    background-color: {p['success_soft']};
+    color: {p['success']};
+    border: 1px solid {p['success_border']};
+}}
+
+QLabel#ConnectionBadge[state="warning"] {{
+    background-color: {p['warning_soft']};
+    color: {p['warning']};
+    border: 1px solid {p['warning_border']};
+}}
+
+QLabel#ConnectionBadge[state="danger"] {{
+    background-color: {p['danger_soft']};
+    color: {p['danger']};
+    border: 1px solid {p['danger_border']};
+}}
+
+QFrame#AlertBar {{
+    background-color: {p['warning_soft']};
+    border: 1px solid {p['warning_border']};
+    border-left: 3px solid {p['warning']};
+    border-radius: 3px;
+}}
+
+QFrame#AlertBar[severity="warning"] {{
+    background-color: {p['warning_soft']};
+    border: 1px solid {p['warning_border']};
+    border-left: 3px solid {p['warning']};
+}}
+
+QFrame#AlertBar[severity="danger"] {{
+    background-color: {p['danger_soft']};
+    border: 1px solid {p['danger_border']};
+    border-left: 3px solid {p['danger']};
+}}
+
+QLabel#AlertText {{
+    color: {p['ink']};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QFrame#PanelCard {{
+    background-color: {p['surface']};
+    border: 1px solid {p['border']};
+    border-radius: 4px;
+}}
+
+QFrame#QuoteBanner {{
+    background-color: {p['surface']};
+    border: 1px solid {p['border']};
+    border-top: 2px solid {p['primary_fill']};
+    border-radius: 4px;
+}}
+
+QFrame#ProjectDrawer {{
+    background-color: {p['surface_alt']};
+    border: 1px solid {p['border']};
+    border-radius: 4px;
+}}
+
+QFrame#ConstraintsStrip {{
+    background-color: {p['surface_alt']};
+    border: 1px solid {p['border_subtle']};
+    border-left: 3px solid {p['accent']};
+    border-radius: 3px;
+}}
+
+QFrame#PrivacyStrip {{
+    background-color: {p['warning_soft']};
+    border: 1px solid {p['warning_border']};
+    border-radius: 3px;
+}}
+
+QFrame#PrivacyStrip[acknowledged="true"] {{
+    background-color: {p['surface_alt']};
+    border: 1px solid {p['border_subtle']};
+}}
+
+QFrame#TierCard {{
+    background-color: {p['surface']};
+    border: 1px solid {p['border']};
+    border-radius: 4px;
+}}
+
+QFrame#TierCard:hover {{
+    background-color: {p['surface_hover']};
+    border: 1px solid {p['border_strong']};
+}}
+
+QFrame#TierCard[selected="true"] {{
+    background-color: {p['accent_soft']};
+    border: 1px solid {p['accent']};
+    border-top: 3px solid {p['accent']};
+}}
+
+QScrollArea#CleanScroll {{
+    background-color: transparent;
+    border: none;
+}}
+
+QScrollArea#CleanScroll > QWidget > QWidget {{
+    background-color: transparent;
+}}
+
+QLabel#PanelTitle {{
+    color: {p['ink']};
+    font-size: 15px;
+    font-weight: 700;
+}}
+
+QLabel#ProjectTitle {{
+    color: {p['ink']};
+    font-size: 16px;
+    font-weight: 700;
+}}
+
+QLabel#PriceHero {{
+    color: {p['accent']};
+    font-family: {MONO_FONT_STACK};
+    font-size: 20px;
+    font-weight: 700;
+}}
+
+QLabel#PriceSub {{
+    color: {p['ink_secondary']};
+    font-family: {MONO_FONT_STACK};
+    font-size: 12px;
+}}
+
+QLabel#MutedLabel {{
+    color: {p['ink_muted']};
+    font-size: 12px;
+}}
+
+QLabel#FieldLabel {{
+    color: {p['ink_secondary']};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#VersionTag {{
+    background-color: {p['surface_alt']};
+    color: {p['ink_secondary']};
+    border: 1px solid {p['border']};
+    border-radius: 2px;
+    padding: 1px 6px;
+    font-family: {MONO_FONT_STACK};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#ConstraintChip {{
+    background-color: {p['accent_soft']};
+    color: {p['accent']};
+    border: 1px solid {p['accent_border']};
+    border-radius: 2px;
+    padding: 2px 7px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QLabel#SpecChip {{
+    background-color: {p['surface_alt']};
+    color: {p['ink_secondary']};
+    border: 1px solid {p['border']};
+    border-radius: 2px;
+    padding: 2px 6px;
+    font-size: 12px;
+}}
+
+QProgressBar#CompletenessBar {{
+    background-color: {p['surface_alt']};
+    border: 1px solid {p['border']};
+    border-radius: 2px;
+    min-height: 6px;
+    max-height: 6px;
+}}
+
+QProgressBar#CompletenessBar::chunk {{
+    background-color: {p['accent']};
+    border-radius: 1px;
+}}
+
+QTabWidget#LedgerTabs::pane {{
+    background-color: {p['surface']};
+    border: 1px solid {p['border']};
+    border-radius: 4px;
+    top: -1px;
+}}
+
+QTabWidget#LedgerTabs QTabBar::tab {{
+    background-color: {p['surface_alt']};
+    color: {p['ink_secondary']};
+    border: 1px solid {p['border']};
+    border-bottom: none;
+    border-top-left-radius: 3px;
+    border-top-right-radius: 3px;
+    padding: 7px 14px;
+    margin-right: 2px;
+    font-size: 13px;
+}}
+
+QTabWidget#LedgerTabs QTabBar::tab:hover {{
+    background-color: {p['surface_hover']};
+    color: {p['ink']};
+}}
+
+QTabWidget#LedgerTabs QTabBar::tab:selected {{
+    background-color: {p['surface']};
+    color: {p['ink']};
+    font-weight: 700;
+    border-top: 2px solid {p['accent']};
+}}
+
+QTextEdit#ChatTranscript {{
+    background-color: {p['surface']};
+    color: {p['ink']};
+    border: 1px solid {p['border_subtle']};
+    border-radius: 3px;
+    padding: 8px;
+    font-size: 13px;
+}}
+
+QTextEdit#MonoEditor {{
+    background-color: {p['surface']};
+    color: {p['ink']};
+    border: 1px solid {p['border_strong']};
+    border-radius: 3px;
+    padding: 6px;
+    font-family: {MONO_FONT_STACK};
+    font-size: 12px;
+}}
+
+QTableWidget {{
+    background-color: {p['surface']};
+    alternate-background-color: {p['canvas']};
+    color: {p['ink']};
+    border: 1px solid {p['border']};
+    border-radius: 3px;
+    gridline-color: {p['border_subtle']};
+    selection-background-color: {p['accent_soft']};
+    selection-color: {p['ink']};
+    font-size: 13px;
+}}
+
+QTableWidget::item {{
+    padding: 6px 8px;
+}}
+
+QHeaderView::section {{
+    background-color: {p['surface_alt']};
+    color: {p['ink_secondary']};
+    font-size: 12px;
+    font-weight: 600;
+    padding: 6px 8px;
+    border: none;
+    border-bottom: 1px solid {p['border']};
+    border-right: 1px solid {p['border_subtle']};
+}}
+
+QTableCornerButton::section {{
+    background-color: {p['surface_alt']};
+    border: none;
+    border-bottom: 1px solid {p['border']};
+    border-right: 1px solid {p['border_subtle']};
+}}
+
+QSplitter::handle {{
+    background-color: {p['border']};
+}}
+
+QSplitter::handle:horizontal {{
+    width: 1px;
+    margin: 4px 4px;
+}}
+
+QSplitter::handle:vertical {{
+    height: 1px;
+    margin: 4px 4px;
+}}
+
+QPushButton#PrimaryAction {{
+    background-color: {p['primary_fill']};
+    color: {p['primary_text']};
+    border: 1px solid {p['primary_fill']};
+    border-radius: 4px;
+    padding: 6px 14px;
+    font-weight: 600;
+}}
+
+QPushButton#PrimaryAction:hover {{
+    background-color: {p['primary_hover']};
+    border-color: {p['primary_hover']};
+}}
+""".strip()
+
+
+def apply_workbench_theme(app: QApplication) -> None:
+    """Apply the Heidelberg Press-Proof Ledger typography, accent, and QSS to QApplication."""
+    setThemeColor(PALETTE["accent"])
+    font = QFont(UI_FONT_FAMILY)
+    font.setPixelSize(13)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    app.setFont(font)
+    app.setStyleSheet(build_workbench_qss())
