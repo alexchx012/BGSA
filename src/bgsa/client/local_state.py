@@ -2,9 +2,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
-from bgsa.client.credentials import _protect, _unprotect
+from bgsa.client.credentials import _protect, _unprotect, _write_bytes_atomically
 
 
 class LocalStateStore(Protocol):
@@ -38,6 +38,89 @@ class InMemoryLocalStateStore:
 
     def set_active_subject_id(self, subject_id: str | None) -> None:
         self._active_subject_id = subject_id
+
+
+class LocalStateStoreWithMemoryFallback:
+    """Keep the workbench usable when Windows denies local-state file access."""
+
+    def __init__(
+        self,
+        persistent_store: LocalStateStore,
+        memory_store: InMemoryLocalStateStore | None = None,
+    ):
+        self.persistent_store = persistent_store
+        self.memory_store = memory_store or InMemoryLocalStateStore()
+        self.using_memory_fallback = False
+        self.permission_error: PermissionError | None = None
+        self.permission_notice: Callable[[PermissionError], None] | None = None
+        self._active_subject_id: str | None = None
+
+    def load_subject(self, subject_id: str) -> dict[str, Any]:
+        """Read existing encrypted drafts until this session has its own copy."""
+        if subject_id in self.memory_store.subject_states:
+            return self.memory_store.load_subject(subject_id)
+        try:
+            state = self.persistent_store.load_subject(subject_id)
+        except PermissionError as error:
+            self._switch_to_memory(error)
+            state = {}
+        if self.using_memory_fallback:
+            self.memory_store.save_subject(subject_id, state)
+        return state
+
+    def save_subject(self, subject_id: str, state: dict[str, Any]) -> None:
+        """Keep edits in memory after the first access denial."""
+        if not self.using_memory_fallback:
+            try:
+                self.persistent_store.save_subject(subject_id, state)
+                return
+            except PermissionError as error:
+                self._switch_to_memory(error)
+        self.memory_store.save_subject(subject_id, state)
+
+    def clear_subject(self, subject_id: str) -> None:
+        """Prevent rereading undeleted drafts and report failed persistent deletion."""
+        if not self.using_memory_fallback:
+            try:
+                self.persistent_store.clear_subject(subject_id)
+                return
+            except PermissionError as error:
+                self._switch_to_memory(error)
+        self.memory_store.save_subject(subject_id, {})
+        if self.permission_error is not None:
+            raise self.permission_error
+
+    def active_subject_id(self) -> str | None:
+        """Read the last active subject unless the session has switched to memory."""
+        if self.using_memory_fallback:
+            return self.memory_store.active_subject_id()
+        try:
+            self._active_subject_id = self.persistent_store.active_subject_id()
+        except PermissionError as error:
+            self._switch_to_memory(error)
+        return self._active_subject_id
+
+    def set_active_subject_id(self, subject_id: str | None) -> None:
+        """Keep the selected subject available even if the marker cannot be written."""
+        self._active_subject_id = subject_id
+        if self.using_memory_fallback:
+            self.memory_store.set_active_subject_id(subject_id)
+            return
+        try:
+            self.persistent_store.set_active_subject_id(subject_id)
+        except PermissionError as error:
+            self._switch_to_memory(error)
+
+    def _switch_to_memory(self, error: PermissionError) -> None:
+        """Record the storage failure and notify the application on the first fallback."""
+        if self.using_memory_fallback:
+            return
+        self.using_memory_fallback = True
+        self.permission_error = error
+        if self._active_subject_id is not None:
+            self.memory_store.set_active_subject_id(self._active_subject_id)
+        if self.permission_notice is not None:
+            self.permission_notice(error)
 
 
 class DpapiLocalStateStore:
@@ -81,7 +164,4 @@ class DpapiLocalStateStore:
 
     def _write_encrypted(self, path: Path, value: dict[str, Any]) -> None:
         encrypted = _protect(json.dumps(value, ensure_ascii=False).encode("utf-8"))
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = path.with_suffix(path.suffix + ".tmp")
-        temporary_path.write_bytes(encrypted)
-        temporary_path.replace(path)
+        _write_bytes_atomically(path, encrypted)

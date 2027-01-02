@@ -1,8 +1,11 @@
 import ctypes
 import os
+import time
+from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
-from typing import Protocol
+from typing import Callable, Protocol
+from uuid import uuid4
 
 
 class SubjectCredentialStore(Protocol):
@@ -11,6 +14,54 @@ class SubjectCredentialStore(Protocol):
     def save(self, token: str) -> None: ...
 
     def clear(self) -> None: ...
+
+
+class CredentialStoreWithMemoryFallback:
+    """Keep a new session usable when Windows denies credential-file writes."""
+
+    def __init__(self, persistent_store: SubjectCredentialStore):
+        self.persistent_store = persistent_store
+        self.token: str | None = None
+        self.using_memory_fallback = False
+        self.permission_error: PermissionError | None = None
+        self.permission_notice: Callable[[PermissionError], None] | None = None
+
+    def load(self) -> str | None:
+        """Load the saved token unless this process has switched to memory."""
+        if self.using_memory_fallback:
+            return self.token
+        return self.persistent_store.load()
+
+    def save(self, token: str) -> None:
+        """Save a token in memory when Windows denies its persistent file write."""
+        if self.using_memory_fallback:
+            self.token = token
+            return
+        try:
+            self.persistent_store.save(token)
+        except PermissionError as error:
+            self.using_memory_fallback = True
+            self.permission_error = error
+            self.token = token
+            if self.permission_notice is not None:
+                self.permission_notice(error)
+
+    def clear(self) -> None:
+        """Clear the saved token and report when persistent deletion was denied."""
+        if self.using_memory_fallback:
+            self.token = None
+            if self.permission_error is not None:
+                raise self.permission_error
+            return
+        try:
+            self.persistent_store.clear()
+        except PermissionError as error:
+            self.using_memory_fallback = True
+            self.permission_error = error
+            self.token = None
+            if self.permission_notice is not None:
+                self.permission_notice(error)
+            raise
 
 
 class DpapiCredentialStore:
@@ -28,13 +79,42 @@ class DpapiCredentialStore:
 
     def save(self, token: str) -> None:
         protected = _protect(token.encode("utf-8"))
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary_path.write_bytes(protected)
-        temporary_path.replace(self.path)
+        _write_bytes_atomically(self.path, protected)
 
     def clear(self) -> None:
         self.path.unlink(missing_ok=True)
+
+
+def _write_bytes_atomically(path: Path, value: bytes) -> None:
+    """Replace a file through a unique same-directory temporary file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    for attempt in range(5):
+        temporary_path = path.with_name(f".{path.name}.{uuid4().hex[:12]}.tmp")
+        try:
+            descriptor = os.open(temporary_path, flags, 0o600)
+            break
+        except FileExistsError:
+            if attempt == 4:
+                raise
+
+    try:
+        with os.fdopen(descriptor, "wb") as temporary_file:
+            temporary_file.write(value)
+            temporary_file.flush()
+            os.fsync(temporary_file.fileno())
+        for attempt in range(5):
+            try:
+                temporary_path.replace(path)
+                break
+            except PermissionError:
+                if attempt == 4:
+                    raise
+                time.sleep(0.02 * (attempt + 1))
+    except OSError:
+        with suppress(OSError):
+            temporary_path.unlink(missing_ok=True)
+        raise
 
 
 class _DataBlob(ctypes.Structure):
