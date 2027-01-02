@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any
@@ -451,7 +452,19 @@ def _specification_coefficient(
         options = factors.get(field)
         if options is None:
             continue
-        factor_text = options.get(str(value).strip().lower())
+        specification_key = str(value).strip().lower()
+        factor_text = options.get(specification_key)
+        if factor_text is None and field in {"size", "thickness"}:
+            millimeters = _metric_millimeters(specification_key)
+            if millimeters is not None:
+                factor_text = next(
+                    (
+                        option_factor
+                        for option, option_factor in options.items()
+                        if _metric_millimeters(option) == millimeters
+                    ),
+                    None,
+                )
         if factor_text is None:
             assumptions.append(
                 {
@@ -476,6 +489,16 @@ def _specification_coefficient(
             )
 
     return coefficient, assumptions
+
+
+def _metric_millimeters(value: str) -> Decimal | None:
+    """Normalize a metric measurement to millimeters for equivalent rule lookup."""
+    metric = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)\s*(mm|cm)", value.strip().lower())
+    if metric is None:
+        return None
+    number, unit = metric.groups()
+    millimeters = Decimal(number)
+    return millimeters * Decimal("10") if unit == "cm" else millimeters
 
 
 def _round_fen(amount: Decimal) -> int:

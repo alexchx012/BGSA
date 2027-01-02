@@ -85,6 +85,24 @@ def test_unmapped_fixed_specification_value_is_visible_as_a_pricing_assumption()
     }
 
 
+def test_equivalent_metric_size_notation_does_not_change_the_die_quote():
+    line_items = []
+    for size in ("12 mm", "12mm", "12.0mm", "1.2 cm"):
+        item = _component("die", "D6", {"face_count": 6, "size": size, "material": "plastic"})
+        quote = calculate_quote({"production_set_count": 1000, "items": [item]})
+        line_items.append(quote["line_items"][0])
+
+    assert {line["specification_factor"] for line in line_items} == {"0.85"}
+    assert len({line["line_total_fen"] for line in line_items}) == 1
+    assert [line["specifications_used"]["size"] for line in line_items] == [
+        "12 mm",
+        "12mm",
+        "12.0mm",
+        "1.2 cm",
+    ]
+    assert all(line["assumptions"] == [] for line in line_items)
+
+
 def _component(category: str, name: str, specifications: dict) -> dict:
     return {
         "entry_id": f"{category}-entry",
