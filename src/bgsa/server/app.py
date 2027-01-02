@@ -29,7 +29,7 @@ from bgsa.api_contract import (
     CLIENT_API_VERSION_HEADER,
     LEGACY_CLIENT_API_VERSION,
 )
-from sqlalchemy import delete, select, update
+from sqlalchemy import and_, delete, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from bgsa.server.database import (
@@ -401,13 +401,42 @@ def validate_chat_field_sources(
         values = arguments.get(group, {})
         if isinstance(values, dict):
             expected.update(f"{group}.{key}" for key in values)
-    if not isinstance(sources, dict) or set(sources) != expected:
-        return {"error": "invalid_provenance", "pending": [], "pending_paths": [], "assumed": [], "target": target}
-    if any(
-        not isinstance(value, str) or value not in {"explicit", "inferred", "assumed"}
-        for value in sources.values()
-    ):
-        return {"error": "invalid_provenance", "pending": [], "pending_paths": [], "assumed": [], "target": target}
+    if not isinstance(sources, dict):
+        provenance_issues = {
+            "missing_paths": sorted(expected),
+            "unexpected_paths": [],
+            "invalid_source_paths": [],
+            "assumption_not_allowed_paths": [],
+        }
+        return {
+            "error": "invalid_provenance",
+            "provenance_issues": provenance_issues,
+            "pending": [],
+            "pending_paths": [],
+            "assumed": [],
+            "target": target,
+        }
+    missing_paths = sorted(expected - set(sources))
+    unexpected_paths = sorted(set(sources) - expected)
+    invalid_source_paths = sorted(
+        key
+        for key, value in sources.items()
+        if not isinstance(value, str) or value not in {"explicit", "inferred", "assumed"}
+    )
+    if missing_paths or unexpected_paths or invalid_source_paths:
+        return {
+            "error": "invalid_provenance",
+            "provenance_issues": {
+                "missing_paths": missing_paths,
+                "unexpected_paths": unexpected_paths,
+                "invalid_source_paths": invalid_source_paths,
+                "assumption_not_allowed_paths": [],
+            },
+            "pending": [],
+            "pending_paths": [],
+            "assumed": [],
+            "target": target,
+        }
     blocking = set(BLOCKING_FIELDS.get(category, {}))
     blocking_paths = {f"specifications.{field}" for field in blocking}
     blocking_paths.update({"category", "name", "quantity_per_set", "quantity_unit", "entry_id"})
@@ -417,8 +446,23 @@ def validate_chat_field_sources(
         f"specifications.{field}" for field in assumed_fields_by_category.get(category, set())
     }
     assumed = [path for path in expected if sources[path] == "assumed"]
-    if any(path not in allowed_assumptions for path in assumed):
-        return {"error": "invalid_provenance", "pending": [], "pending_paths": [], "assumed": [], "target": target}
+    assumption_not_allowed_paths = sorted(
+        path for path in assumed if path not in allowed_assumptions
+    )
+    if assumption_not_allowed_paths:
+        return {
+            "error": "invalid_provenance",
+            "provenance_issues": {
+                "missing_paths": [],
+                "unexpected_paths": [],
+                "invalid_source_paths": [],
+                "assumption_not_allowed_paths": assumption_not_allowed_paths,
+            },
+            "pending": [],
+            "pending_paths": [],
+            "assumed": [],
+            "target": target,
+        }
     if pending:
         fields = list(dict.fromkeys(
             "target_component" if path == "entry_id" else path.rsplit(".", 1)[-1]
@@ -1146,7 +1190,10 @@ def create_app(
                 changes = payload.model_dump(
                     exclude_unset=True, exclude={"expected_version"}
                 )
-                if not changes or any(value is None for value in changes.values()):
+                if not changes or any(
+                    value is None and field != "customer_unit_price"
+                    for field, value in changes.items()
+                ):
                     raise HTTPException(
                         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                         detail={"code": "component_update_required"},
@@ -1543,12 +1590,22 @@ def create_app(
         session: Session = Depends(session_dependency),
     ):
         owned_project(session, subject.id, project_id)
-        messages = session.scalars(
-            select(ConversationMessage)
+        messages = session.execute(
+            select(ConversationMessage, OperationReceipt.response["tool_steps"])
+            .outerjoin(
+                OperationReceipt,
+                and_(
+                    ConversationMessage.role == "assistant",
+                    OperationReceipt.subject_id == subject.id,
+                    OperationReceipt.project_id == ConversationMessage.project_id,
+                    OperationReceipt.operation_id == ConversationMessage.operation_id,
+                    OperationReceipt.step_id == ConversationMessage.step_id,
+                ),
+            )
             .where(ConversationMessage.project_id == project_id)
             .order_by(ConversationMessage.created_at, ConversationMessage.id)
         )
-        return [conversation_message_view(message) for message in messages]
+        return [conversation_message_view(message, steps) for message, steps in messages]
 
     @app.post("/projects/{project_id}/chat")
     def send_chat_message(
@@ -1753,7 +1810,10 @@ def create_app(
                 name, arguments, field_sources, current_bom
             )
             if validation["error"]:
-                return {"error": validation["error"]}, False
+                return {
+                    "error": validation["error"],
+                    "provenance_issues": validation.get("provenance_issues", {}),
+                }, False
             if validation["pending"]:
                 candidate_fields = {
                     path: chat_candidate_field_value(arguments, path)
@@ -2938,13 +2998,24 @@ def quote_view(quote: Quote, is_current: bool) -> dict[str, Any]:
     }
 
 
-def conversation_message_view(message: ConversationMessage) -> dict[str, str]:
-    return {
+def conversation_message_view(
+    message: ConversationMessage, steps: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Expose only tool names and outcomes from the matching assistant receipt."""
+    view: dict[str, Any] = {
         "message_id": message.id,
         "role": message.role,
         "content": message.content,
         "created_at": message.created_at.isoformat(),
     }
+    if message.role == "assistant" and steps:
+        view["tool_steps"] = [
+            {"tool": step["tool"], "status": step["status"]}
+            for step in steps
+            if isinstance(step, dict) and isinstance(step.get("tool"), str)
+            and step.get("status") in ("committed", "completed", "pending", "failed")
+        ]
+    return view
 
 
 def _chat_tool_step_id(step_id: str, tool_index: int) -> str:

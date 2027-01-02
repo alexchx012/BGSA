@@ -112,6 +112,47 @@ def test_result_response_type_is_in_the_finite_contract(tmp_path):
     assert response.json()["tool_steps"] == []
 
 
+def test_action_promise_without_tool_result_is_retried_and_written(tmp_path):
+    promise = final("result", answer="好的，我先建立主牌组。")
+    add_component = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+            "field_sources": {
+                "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                "specifications.size": "explicit", "specifications.material": "explicit",
+            },
+        },
+        "id": "action-promise-add-component",
+    }])
+    model = RawScriptedModel([promise, add_component, final("committed")])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'action-promise-retry.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "请建立一套标准纸质主牌组，每套 54 张。"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+        history = client.get(f"/projects/{project_id}/chat", headers=headers).json()
+
+    assert response.status_code == 200, response.text
+    assert model.call_count == 3
+    assert response.json()["response"]["type"] == "committed"
+    assert [step["status"] for step in response.json()["tool_steps"]] == ["committed"]
+    assert len(bom["items"]) == 1
+    assert [message["role"] for message in history] == ["user", "assistant"]
+    assert "tool_steps" not in history[0]
+    assert history[1]["tool_steps"] == [{"tool": "add_component", "status": "committed"}]
+
+
 def test_invalid_final_response_is_retried_with_schema_guidance(tmp_path):
     model = ScriptedModel([
         final("result"),
@@ -166,7 +207,7 @@ def test_unverified_final_type_is_retried_against_tool_results(tmp_path):
     assert model.call_count == 2
     assert response.json()["answer"] == "你好！你想先聊桌游主题还是配件清单？"
     assert any(
-        "声明的结果与本轮已执行的工具结果不一致" in getattr(message, "content", "")
+        "上一条回复没有对应的有效工具结果" in getattr(message, "content", "")
         for message in model.messages[1]
     )
 
@@ -297,6 +338,66 @@ def test_missing_field_provenance_cannot_write_component(tmp_path):
     assert model.call_count == 3
     assert bom["project_version"] == 1
     assert bom["items"] == []
+
+
+def test_invalid_field_provenance_explains_missing_paths_and_allows_repair(tmp_path):
+    invalid = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+        },
+        "id": "missing-field-provenance-first-attempt",
+    }])
+    corrected = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+            "field_sources": {
+                "category": "explicit", "name": "explicit", "quantity_per_set": "explicit",
+                "specifications.size": "explicit", "specifications.material": "explicit",
+            },
+        },
+        "id": "missing-field-provenance-repaired",
+    }])
+
+    class ProvenanceRepairModel(RawScriptedModel):
+        def invoke(self, messages):
+            self.call_count += 1
+            if self.call_count == 1:
+                return invalid
+            if self.call_count == 2:
+                self.repair_result = json.loads(messages[-1].content)["untrusted_result"]
+                return corrected
+            response = final("committed")
+            self.last_response = response.content
+            return response
+
+    model = ProvenanceRepairModel([])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'field-provenance-repair.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "添加主牌组"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200, response.text
+    assert model.call_count == 3
+    assert model.repair_result["error"] == "invalid_provenance"
+    assert model.repair_result["provenance_issues"]["missing_paths"] == [
+        "category", "name", "quantity_per_set", "specifications.material", "specifications.size",
+    ]
+    assert bom["project_version"] == 2
+    assert len(bom["items"]) == 1
 
 
 def test_inferred_blocking_specification_requires_confirmation(tmp_path):
@@ -1581,6 +1682,49 @@ def test_model_failure_after_a_committed_tool_keeps_the_change_and_reports_it(tm
     assert "provider error" not in response.json()["answer"]
     assert project["version"] == 2
     assert [message["role"] for message in history] == ["user", "assistant"]
+
+
+@pytest.mark.parametrize("response_type", ["committed", "result"])
+def test_committed_response_uses_server_receipt_when_model_adds_a_summary(
+    tmp_path, response_type
+):
+    component_call = AIMessage(content="", tool_calls=[{
+        "name": "add_component",
+        "args": {
+            "category": "card", "name": "主牌组", "quantity_per_set": 54,
+            "specifications": {"size": "standard", "material": "paper"},
+        },
+        "id": "add-card-before-summary",
+    }])
+    read_configuration = AIMessage(content="", tool_calls=[{
+        "name": "read_configuration", "args": {}, "id": "read-after-add",
+    }])
+    summary = final(response_type, answer="已添加两项配件，总价 1 元。")
+    model = ScriptedModel([component_call, read_configuration, summary, summary, summary])
+    app = create_app(
+        f"sqlite:///{tmp_path / 'chat-committed-with-summary.db'}",
+        trial_mode=True,
+        chat_model_factory=lambda: model,
+    )
+
+    with TestClient(app) as client:
+        headers, project_id = create_project(client)
+        response = client.post(
+            f"/projects/{project_id}/chat",
+            headers={**headers, **write_headers()},
+            json={"expected_version": 1, "message": "请添加一套标准纸质主牌组，每套 54 张"},
+        )
+        bom = client.get(f"/projects/{project_id}/bom", headers=headers).json()
+
+    assert response.status_code == 200
+    if response_type == "committed":
+        assert response.json()["response"]["type"] == "committed"
+        assert response.json()["answer"] == "已提交 1 项变更。当前项目版本为 2。"
+    else:
+        assert response.json()["response"]["type"] == "read"
+        assert response.json()["answer"] == "已提交 1 项变更。生产 1 套，共 1 项配件。报价所需规格已齐。"
+    assert model.call_count == 3
+    assert len(bom["items"]) == 1
 
 
 def test_chat_service_error_is_saved_when_server_key_is_unconfigured(tmp_path, monkeypatch):
