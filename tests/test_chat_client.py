@@ -115,9 +115,18 @@ class UncertainChatApi:
         return []
 
 
-def test_fluent_workbench_sends_and_displays_persisted_chat():
+@pytest.mark.parametrize(("tool_steps", "completed"), [
+    ([], 0),
+    ([
+        {"tool": "add_component", "round": 1, "status": "failed"},
+        {"tool": "add_component", "round": 1, "status": "committed"},
+        {"tool": "read_configuration", "round": 2, "status": "completed"},
+    ], 2),
+    ([{"tool": "update_component", "round": 1, "status": "pending"}], None),
+])
+def test_fluent_workbench_sends_and_displays_persisted_chat(tool_steps, completed):
     application = QApplication.instance() or QApplication([])
-    api = MemoryChatApi()
+    api = MemoryChatApi(tool_steps)
     workspace = ProjectWorkspace(api, MemoryCredentialStore())
     workspace.current_project = api.project
     workspace.projects = [api.project]
@@ -135,9 +144,62 @@ def test_fluent_workbench_sends_and_displays_persisted_chat():
     assert window.chat_input.toPlainText() == ""
     assert "Add a card deck" in window.chat_history.toPlainText()
     assert "Please specify the material." in window.chat_history.toPlainText()
-    assert window.statusBar().currentMessage() == "消息已保存，完成 0 项工具操作"
+    if completed:
+        transcript = window.chat_history.toPlainText()
+        assert "已提交 1 项（add_component）" in transcript
+        assert "已完成 1 项（read_configuration）" in transcript
+        assert "失败 1 项（add_component）" in transcript
+    if completed is None:
+        assert "待确认 1 项（update_component）" in window.chat_history.toPlainText()
+        assert "已完成" not in window.chat_history.toPlainText()
+        assert window.statusBar().currentMessage() == "消息已保存，请确认 AI 提议的配件变更"
+    else:
+        assert window.statusBar().currentMessage() == f"消息已保存，完成 {completed} 项工具操作"
     window.close()
     application.processEvents()
+
+
+def test_empty_workspace_requires_a_project_before_editing():
+    application = QApplication.instance() or QApplication([])
+    api = MemoryChatApi()
+    workspace = ProjectWorkspace(api, MemoryCredentialStore())
+    window = WorkbenchWindow(workspace)
+    try:
+        actions = (
+            window.chat_input, window.send_chat_button,
+            window.production_set_count_input, window.save_production_count_button,
+            window.reload_bom_button, window.component_name_input,
+        )
+        assert window.create_button.isEnabled()
+        assert all(not action.isEnabled() for action in actions)
+        workspace.current_project = api.project
+        workspace.projects = [api.project]
+        window._refresh_projects()
+        assert all(action.isEnabled() for action in actions)
+    finally:
+        window.close()
+        application.processEvents()
+
+
+def test_reopening_project_shows_latest_chat_receipt_after_layout():
+    application = QApplication.instance() or QApplication([])
+    api = MemoryChatApi()
+    workspace = ProjectWorkspace(api, MemoryCredentialStore())
+    workspace.current_project = api.project
+    workspace.projects = [api.project]
+    workspace.chat_messages = [
+        {"role": "assistant", "content": f"Message {index}"} for index in range(30)
+    ]
+    window = WorkbenchWindow(workspace)
+    try:
+        window.show()
+        application.processEvents()
+        scrollbar = window.chat_history.verticalScrollBar()
+        assert scrollbar.maximum() > 0
+        assert scrollbar.value() == scrollbar.maximum()
+    finally:
+        window.close()
+        application.processEvents()
 
 
 class RecordingTransport:
@@ -154,10 +216,11 @@ class RecordingTransport:
 
 
 class MemoryChatApi:
-    def __init__(self):
+    def __init__(self, tool_steps=()):
         self.project = {"project_id": "project-1", "name": "Project", "version": 4, "content": {}}
         self.sent = None
         self.messages = []
+        self.tool_steps = list(tool_steps)
 
     def send_chat_message(self, project_id, message, expected_version, operation_ids):
         self.sent = {"project_id": project_id, "message": message, "expected_version": expected_version}
@@ -167,9 +230,14 @@ class MemoryChatApi:
                 "message_id": "assistant-1",
                 "role": "assistant",
                 "content": "Please specify the material.",
+                "tool_steps": self.tool_steps,
             },
         ]
-        return {"answer": "Please specify the material.", "tool_steps": [], "project_version": 4}
+        return {
+            "answer": "Please specify the material.",
+            "tool_steps": self.tool_steps,
+            "project_version": 4,
+        }
 
     def get_project(self, project_id):
         return self.project

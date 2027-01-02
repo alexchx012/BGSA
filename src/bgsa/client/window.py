@@ -2,7 +2,7 @@ import json
 from decimal import Decimal, InvalidOperation
 
 import fluentqt
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -250,11 +250,22 @@ class WorkbenchWindow(Window):
         self.version_label.setObjectName("MutedLabel")
         self.beta_badge = QLabel(TEST_BUILD_LABEL, self)
         self.beta_badge.setObjectName("BetaBadge")
+        self.storage_warning = QLabel("本机保存受限", self)
+        self.storage_warning.setToolTip("无法写入本机的数据仅在本次运行中保留，关闭前请自行备份草稿。")
+        status_bar.addPermanentWidget(self.storage_warning)
+        self.storage_warning.setVisible(
+            getattr(self.workspace.local_state_store, "using_memory_fallback", False)
+            or getattr(self.workspace.credentials, "using_memory_fallback", False)
+        )
         status_bar.addPermanentWidget(self.connection_badge)
         status_bar.addPermanentWidget(self.service_url_label)
         status_bar.addPermanentWidget(self.version_label)
         status_bar.addPermanentWidget(self.beta_badge)
         status_bar.showMessage(f"已连接 · {TEST_BUILD_LABEL}")
+
+    def show_storage_warning(self) -> None:
+        """Keep the local storage warning visible after the dialog is dismissed."""
+        self.storage_warning.show()
 
     def _build_right_ledger(self) -> QWidget:
         """Build the right ledger pane with persistent quote banner, project drawer, and four flat tabs."""
@@ -367,6 +378,9 @@ class WorkbenchWindow(Window):
             self.brief_input,
             self.chat_input,
             self.production_set_count_input,
+        ):
+            widget.textChanged.connect(lambda *_: self._save_local_draft())
+        for widget in (
             self.component_name_input,
             self.component_quantity_input,
             self.component_specifications_input,
@@ -375,14 +389,14 @@ class WorkbenchWindow(Window):
             self.customer_price_input,
             self.quote_unit_input,
         ):
-            widget.textChanged.connect(self._save_local_draft)
+            widget.textChanged.connect(self._save_component_draft)
         for widget in (
             self.component_category,
             self.component_unit,
             self.customer_price_currency,
         ):
-            widget.currentTextChanged.connect(self._save_local_draft)
-        self.exclude_from_quote_input.toggled.connect(self._save_local_draft)
+            widget.currentTextChanged.connect(self._save_component_draft)
+        self.exclude_from_quote_input.toggled.connect(self._save_component_draft)
 
     def _build_project_drawer(self) -> Card:
         """Build the collapsible project metadata drawer keeping name and brief inputs mounted."""
@@ -676,7 +690,7 @@ class WorkbenchWindow(Window):
         self.add_component_button = self._make_button(
             "新增条目", top_section, icon_glyph=Icons.Add
         )
-        self.add_component_button.clicked.connect(self._create_component)
+        self.add_component_button.clicked.connect(self._start_new_component)
         top_header.addWidget(bom_title)
         top_header.addWidget(self.bom_count_label)
         top_header.addStretch(1)
@@ -704,6 +718,7 @@ class WorkbenchWindow(Window):
         inspector_scroll.setObjectName("CleanScroll")
         inspector_scroll.setWidgetResizable(True)
         inspector = QWidget(inspector_scroll)
+        self.component_inspector = inspector
         inspector_layout = QVBoxLayout(inspector)
         inspector_layout.setContentsMargins(0, 4, 0, 0)
         inspector_layout.setSpacing(8)
@@ -711,13 +726,13 @@ class WorkbenchWindow(Window):
         inspector_header = QHBoxLayout()
         inspector_header.setContentsMargins(0, 0, 0, 0)
         inspector_header.setSpacing(8)
-        inspector_title = QLabel("条目规格", inspector)
-        inspector_title.setObjectName("PanelTitle")
+        self.component_inspector_title = QLabel("新增条目", inspector)
+        self.component_inspector_title.setObjectName("PanelTitle")
         self.save_component_button = self._make_button("保存条目", inspector, accent=True)
         self.save_component_button.clicked.connect(self._save_component)
         self.remove_component_button = self._make_button("移除条目", inspector)
         self.remove_component_button.clicked.connect(self._remove_component)
-        inspector_header.addWidget(inspector_title)
+        inspector_header.addWidget(self.component_inspector_title)
         inspector_header.addStretch(1)
         inspector_header.addWidget(self.save_component_button)
         inspector_header.addWidget(self.remove_component_button)
@@ -965,6 +980,9 @@ class WorkbenchWindow(Window):
     def _refresh_ledger_views(self) -> None:
         """Reload BOM, change history, and quotes together with a single banner refresh."""
         self._show_bom(self.workspace.bom)
+        component_draft = self.workspace.draft_for().get("component")
+        if component_draft:
+            self._restore_component_draft(component_draft)
         self._refresh_changes()
         self._show_quotes()
 
@@ -1061,12 +1079,18 @@ class WorkbenchWindow(Window):
         self.save_button.setEnabled(has_project and writable)
         self.preview_quote_button.setEnabled(has_project and writable)
         self.create_button.setEnabled(writable)
-        self.add_component_button.setEnabled(writable)
-        self.save_component_button.setEnabled(writable)
-        self.remove_component_button.setEnabled(writable)
-        self.save_production_count_button.setEnabled(writable)
-        self.send_chat_button.setEnabled(writable)
-        self.undo_change_button.setEnabled(writable)
+        self.add_component_button.setEnabled(has_project and writable)
+        self.save_component_button.setEnabled(has_project and writable)
+        self.component_inspector.setEnabled(has_project)
+        self.production_set_count_input.setEnabled(has_project)
+        self.save_production_count_button.setEnabled(has_project and writable)
+        self.chat_input.setEnabled(has_project)
+        self.chat_input.setPlaceholderText(
+            "描述要补充或修改的配件信息" if has_project else "请先新建或选择项目"
+        )
+        self.send_chat_button.setEnabled(has_project and writable)
+        self.reload_bom_button.setEnabled(has_project and not self.workspace.offline)
+        self.undo_change_button.setEnabled(has_project and writable)
         self.preview_options_button.setEnabled(has_project and writable)
         self.confirm_quote_button.setEnabled(False)
 
@@ -1124,7 +1148,7 @@ class WorkbenchWindow(Window):
             self.statusBar().showMessage(_error_message(error))
             return
         if previous_project_id is not None:
-            self.workspace.clear_draft(previous_project_id)
+            self.workspace.clear_project_metadata_draft(previous_project_id)
         self._refresh_projects()
         self.statusBar().showMessage("配置项目已提交到服务端")
 
@@ -1146,8 +1170,7 @@ class WorkbenchWindow(Window):
         except ApiError as error:
             self.statusBar().showMessage(_error_message(error))
             return
-        self._show_bom(self.workspace.bom)
-        self._show_quotes()
+        self._refresh_ledger_views()
         self.statusBar().showMessage("配件清单已从服务端重新加载")
 
     def _send_chat_message(self) -> None:
@@ -1166,11 +1189,12 @@ class WorkbenchWindow(Window):
             return
         self.chat_input.clear()
         self._refresh_projects()
-        tool_count = len(result.get("tool_steps", []))
+        tool_steps = result.get("tool_steps", [])
+        tool_count = sum(step["status"] in {"committed", "completed"} for step in tool_steps)
         if result.get("failed"):
             self.statusBar().showMessage("AI 服务未完成，消息和已提交变更已保存")
-        elif any(step["status"] == "failed" for step in result.get("tool_steps", [])):
-            self.statusBar().showMessage("部分工具操作未完成，已提交的变更仍保留")
+        elif any(step["status"] == "pending" for step in tool_steps):
+            self.statusBar().showMessage("消息已保存，请确认 AI 提议的配件变更")
         else:
             self.statusBar().showMessage(f"消息已保存，完成 {tool_count} 项工具操作")
 
@@ -1182,6 +1206,10 @@ class WorkbenchWindow(Window):
             self.chat_history.clear()
             return
         self.chat_history.setHtml(format_chat_transcript_html(self.workspace.chat_messages))
+        QTimer.singleShot(0, self.chat_history, self._scroll_to_latest_message)
+
+    def _scroll_to_latest_message(self) -> None:
+        """Scroll once after Qt has laid out the transcript at its visible size."""
         scrollbar = self.chat_history.verticalScrollBar()
         if scrollbar is not None:
             scrollbar.setValue(scrollbar.maximum())
@@ -1198,8 +1226,21 @@ class WorkbenchWindow(Window):
             "生产套数及配件总数量已保存到服务端",
         ):
             return
+        self._clear_local_draft_field("production_set_count")
         self._refresh_ledger_views()
-        self.workspace.clear_draft_field("production_set_count")
+
+    def _start_new_component(self) -> None:
+        """Open a blank component form without changing the saved BOM."""
+        if self.bom_table.currentRow() >= 0:
+            self._clear_component_form()
+            self._clear_local_draft_field("component")
+        self.component_name_input.setFocus()
+
+    def _set_component_editor_mode(self, editing: bool) -> None:
+        """Keep inspector controls consistent with the selected entry."""
+        self.component_inspector_title.setText("编辑条目" if editing else "新增条目")
+        self.component_category.setEnabled(not editing)
+        self.remove_component_button.setEnabled(editing and self._is_writable())
 
     def _create_component(self) -> None:
         """Create a new BOM entry from the inspector form."""
@@ -1215,13 +1256,35 @@ class WorkbenchWindow(Window):
         ):
             return
         self._refresh_ledger_views()
-        self.workspace.clear_draft_field("component")
+        self._clear_component_form()
+        self._clear_local_draft_field("component")
+
+    def _clear_component_form(self) -> None:
+        """Prepare a blank inspector form for the next new BOM entry."""
+        previous_loading_state = self._loading_form
+        self._loading_form = True
+        try:
+            self.bom_table.clearSelection()
+            self.bom_table.setCurrentCell(-1, -1)
+            self.component_name_input.clear()
+            self.component_quantity_input.clear()
+            self.component_unit.setCurrentIndex(0)
+            self.component_unit_input.setText("piece")
+            self.customer_price_input.clear()
+            self.customer_price_currency.setCurrentText("CNY")
+            self.quote_unit_input.setText("piece")
+            self.exclude_from_quote_input.setChecked(False)
+            self.component_specifications_input.setPlainText("{}")
+            self.component_attributes_input.setPlainText("{}")
+            self._set_component_editor_mode(editing=False)
+        finally:
+            self._loading_form = previous_loading_state
 
     def _save_component(self) -> None:
-        """Update the currently selected BOM entry on the server."""
+        """Save the inspector as a new entry or update its selected entry."""
         row = self.bom_table.currentRow()
         if row < 0:
-            self.statusBar().showMessage("请先选择要编辑的配件条目")
+            self._create_component()
             return
         try:
             quantity = self._positive_integer(self.component_quantity_input.text())
@@ -1235,6 +1298,11 @@ class WorkbenchWindow(Window):
             if selected_category != selected_component["category"]:
                 raise ValueError("配件类别不可直接修改，请添加新条目后再移除旧条目")
             component = self._component_payload(quantity, include_category=False)
+            specifications = component["specifications"]
+            for field in selected_component["specifications"].keys() - specifications.keys():
+                specifications[field] = None
+            if selected_component.get("customer_unit_price"):
+                component.setdefault("customer_unit_price", None)
         except (ValueError, json.JSONDecodeError) as error:
             self.statusBar().showMessage(f"配件信息无效：{error}")
             return
@@ -1244,7 +1312,7 @@ class WorkbenchWindow(Window):
         ):
             return
         self._refresh_ledger_views()
-        self.workspace.clear_draft_field("component")
+        self._clear_local_draft_field("component")
 
     def _remove_component(self) -> None:
         """Explicitly remove the currently selected BOM entry from the server."""
@@ -1259,7 +1327,8 @@ class WorkbenchWindow(Window):
         ):
             return
         self._refresh_ledger_views()
-        self.workspace.clear_draft_field("component")
+        self._clear_component_form()
+        self._clear_local_draft_field("component")
 
     def _preview_quote(self) -> None:
         """Request an unsaved quote preview from the server and display it in the banner and details."""
@@ -1331,8 +1400,7 @@ class WorkbenchWindow(Window):
                 "quote_blocked",
             }:
                 self.workspace.reload_current_project()
-                self._show_bom(self.workspace.bom)
-                self._show_quotes()
+                self._refresh_ledger_views()
             self.statusBar().showMessage(_error_message(error))
             return
         except ValueError as error:
@@ -1712,6 +1780,9 @@ class WorkbenchWindow(Window):
 
     def _update_other_component_fields(self, category_label: str) -> None:
         """Toggle category-specific controls and switch StructuredSpecEditor fields."""
+        if not self._loading_form:
+            self.component_specifications_input.setPlainText("{}")
+            self.component_attributes_input.setPlainText("{}")
         is_other = category_label == "其他配件"
         self.component_unit_input.setVisible(is_other)
         self.customer_price_input.setVisible(True)
@@ -1727,14 +1798,24 @@ class WorkbenchWindow(Window):
 
     def _show_bom(self, bom: dict) -> None:
         """Render BOM entries into the table and synchronize production count and constraints."""
+        current_row = self.bom_table.currentRow()
+        current_entry = self.bom_table.item(current_row, 0) if current_row >= 0 else None
+        selected_entry_id = current_entry.text() if current_entry is not None else None
+        draft = self.workspace.draft_for()
+        component_draft = draft.get("component")
+        is_new_component_draft = bool(component_draft) and not component_draft.get("entry_id")
+        selected_row = -1 if is_new_component_draft else 0
         previous_loading_state = self._loading_form
         self._loading_form = True
         try:
-            self.production_set_count_input.setText(str(bom["production_set_count"]))
+            count = draft.get("production_set_count", str(bom["production_set_count"]))
+            self.production_set_count_input.setText(count)
             self.bom_count_label.setText(f"{len(bom['items'])} 项")
             self.bom_table.clearSelection()
             self.bom_table.setRowCount(len(bom["items"]))
             for row, item in enumerate(bom["items"]):
+                if not is_new_component_draft and item["entry_id"] == selected_entry_id:
+                    selected_row = row
                 label = self.category_key_to_label[item["category"]]
                 customer_price = item.get("customer_unit_price")
                 if item.get("excluded_from_quote"):
@@ -1764,13 +1845,13 @@ class WorkbenchWindow(Window):
                 for column, value in enumerate(values):
                     self.bom_table.setItem(row, column, QTableWidgetItem(value))
             if bom["items"]:
-                self.bom_table.selectRow(0)
+                if selected_row >= 0:
+                    self.bom_table.selectRow(selected_row)
+                else:
+                    self.bom_table.setCurrentCell(-1, -1)
+                    self._set_component_editor_mode(editing=False)
             else:
-                self.component_name_input.clear()
-                self.component_quantity_input.clear()
-                self.component_specifications_input.clear()
-                self.component_attributes_input.clear()
-                self.component_category.setEnabled(True)
+                self._clear_component_form()
             self._show_option_constraints(bom)
         finally:
             self._loading_form = previous_loading_state
@@ -1835,7 +1916,7 @@ class WorkbenchWindow(Window):
         """Populate the BOM inspector inputs from the currently selected table row."""
         row = self.bom_table.currentRow()
         if row < 0:
-            self.component_category.setEnabled(True)
+            self._set_component_editor_mode(editing=False)
             return
         entry_id = self.bom_table.item(row, 0).text()
         item = next(
@@ -1851,6 +1932,7 @@ class WorkbenchWindow(Window):
         previous_loading_state = self._loading_form
         self._loading_form = True
         try:
+            self._set_component_editor_mode(editing=True)
             category = self.category_key_to_label[item["category"]]
             self.component_category.setCurrentText(category)
             self.component_name_input.setText(item["name"])
@@ -1908,9 +1990,6 @@ class WorkbenchWindow(Window):
             )
             return
 
-        if has_current_project and draft_decision == "save":
-            self._save_local_draft()
-
         previous_subject_id = (
             self.workspace.subject["subject_id"] if self.workspace.subject else None
         )
@@ -1925,40 +2004,63 @@ class WorkbenchWindow(Window):
             self.statusBar().showMessage(_error_message(error))
             return
 
+        drafts_cleared = True
         if draft_decision == "discard" and previous_subject_id is not None:
-            self.workspace.clear_subject_drafts(previous_subject_id)
+            drafts_cleared = self.workspace.clear_subject_drafts(previous_subject_id)
 
         self._refresh_projects()
+        if not drafts_cleared:
+            success_message += "，本机存储受限，磁盘草稿未能确认清除"
         self.statusBar().showMessage(success_message)
 
     def _save_local_draft(self) -> None:
-        """Persist current unsaved form inputs into the subject-scoped encrypted local draft store."""
+        """Persist changed project fields alongside any existing component draft."""
+        project = self.workspace.current_project
+        if self._loading_form or project is None:
+            return
+        draft = self.workspace.draft_for()
+        for field, current, saved in (
+            ("name", self.name_input.text(), project["name"]),
+            ("brief", self.brief_input.toPlainText(), project.get("content", {}).get("brief", "")),
+            ("chat_message", self.chat_input.toPlainText(), ""),
+            ("production_set_count", self.production_set_count_input.text(),
+             str(self.workspace.bom["production_set_count"])),
+        ):
+            if current != saved:
+                draft[field] = current
+            else:
+                draft.pop(field, None)
+        self.workspace.save_draft(project["project_id"], draft)
+        self.local_draft_label.setText("未提交草稿" if draft else "已同步")
+
+    def _save_component_draft(self) -> None:
+        """Persist an edited component with the identifier of its current entry."""
         if self._loading_form or self.workspace.current_project is None:
             return
-        project_id = self.workspace.current_project["project_id"]
-        self.workspace.save_draft(
-            project_id,
-            {
-                "name": self.name_input.text(),
-                "brief": self.brief_input.toPlainText(),
-                "chat_message": self.chat_input.toPlainText(),
-                "production_set_count": self.production_set_count_input.text(),
-                "component": {
-                    "category": self.component_category.currentData(),
-                    "name": self.component_name_input.text(),
-                    "quantity_per_set": self.component_quantity_input.text(),
-                    "component_unit": self.component_unit.currentText(),
-                    "quantity_unit": self.component_unit_input.text(),
-                    "specifications": self.component_specifications_input.toPlainText(),
-                    "attributes": self.component_attributes_input.toPlainText(),
-                    "customer_price": self.customer_price_input.text(),
-                    "customer_price_currency": self.customer_price_currency.currentText(),
-                    "quote_unit": self.quote_unit_input.text(),
-                    "excluded_from_quote": self.exclude_from_quote_input.isChecked(),
-                },
-            },
-        )
+        draft = self.workspace.draft_for()
+        row = self.bom_table.currentRow()
+        entry_id = self.bom_table.item(row, 0).text() if row >= 0 else None
+        draft["component"] = {
+            "entry_id": entry_id,
+            "category": self.component_category.currentData(),
+            "name": self.component_name_input.text(),
+            "quantity_per_set": self.component_quantity_input.text(),
+            "component_unit": self.component_unit.currentText(),
+            "quantity_unit": self.component_unit_input.text(),
+            "specifications": self.component_specifications_input.toPlainText(),
+            "attributes": self.component_attributes_input.toPlainText(),
+            "customer_price": self.customer_price_input.text(),
+            "customer_price_currency": self.customer_price_currency.currentText(),
+            "quote_unit": self.quote_unit_input.text(),
+            "excluded_from_quote": self.exclude_from_quote_input.isChecked(),
+        }
+        self.workspace.save_draft(self.workspace.current_project["project_id"], draft)
         self.local_draft_label.setText("未提交草稿")
+
+    def _clear_local_draft_field(self, field: str) -> None:
+        """Remove a committed or discarded field and refresh the draft indicator."""
+        self.workspace.clear_draft_field(field)
+        self.local_draft_label.setText("未提交草稿" if self.workspace.draft_for() else "已同步")
 
     def _recover_pending_operation(self) -> None:
         """Reconcile unknown-outcome writes with the server and let the user retry or discard."""
@@ -2027,6 +2129,28 @@ class WorkbenchWindow(Window):
             self.production_set_count_input.setText(draft["production_set_count"])
         component = draft.get("component", {})
         if component:
+            self._restore_component_draft(component)
+        self._loading_form = previous_loading_state
+        self.local_draft_label.setText("未提交草稿" if draft else "已同步")
+
+    def _restore_component_draft(self, component: dict) -> None:
+        """Restore a saved component draft without retargeting it to another BOM entry."""
+        previous_loading_state = self._loading_form
+        self._loading_form = True
+        try:
+            entry_id = component.get("entry_id")
+            matching_row = next(
+                (
+                    row
+                    for row in range(self.bom_table.rowCount())
+                    if self.bom_table.item(row, 0).text() == entry_id
+                ),
+                None,
+            )
+            if matching_row is None:
+                self._clear_component_form()
+            else:
+                self.bom_table.selectRow(matching_row)
             self.component_category.setCurrentIndex(
                 max(0, self.component_category.findData(component.get("category")))
             )
@@ -2049,8 +2173,8 @@ class WorkbenchWindow(Window):
                 component.get("excluded_from_quote", False)
             )
             self._sync_structured_specs_from_json()
-        self._loading_form = previous_loading_state
-        self.local_draft_label.setText("未提交草稿" if draft else "已同步")
+        finally:
+            self._loading_form = previous_loading_state
 
 
 def _error_message(error: ApiError) -> str:

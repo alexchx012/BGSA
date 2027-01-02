@@ -160,9 +160,10 @@ def format_timestamp_short(raw: str | None) -> str:
 
 
 def _format_tool_steps_summary(tool_steps: list[dict[str, Any]]) -> str:
-    """Format committed, completed, and failed chat tool steps into a compact summary line."""
+    """Group known tool outcomes without counting pending work as completed."""
     committed_names: list[str] = []
     completed_names: list[str] = []
+    pending_names: list[str] = []
     failed_names: list[str] = []
     for step in tool_steps:
         tool_name = str(step.get("tool") or step.get("tool_name") or "unknown").strip() or "unknown"
@@ -171,13 +172,17 @@ def _format_tool_steps_summary(tool_steps: list[dict[str, Any]]) -> str:
             failed_names.append(tool_name)
         elif status == "committed":
             committed_names.append(tool_name)
-        else:
+        elif status == "pending":
+            pending_names.append(tool_name)
+        elif status == "completed":
             completed_names.append(tool_name)
     parts: list[str] = []
     if committed_names:
         parts.append(f"已提交 {len(committed_names)} 项（{', '.join(committed_names)}）")
     if completed_names:
         parts.append(f"已完成 {len(completed_names)} 项（{', '.join(completed_names)}）")
+    if pending_names:
+        parts.append(f"待确认 {len(pending_names)} 项（{', '.join(pending_names)}）")
     if failed_names:
         parts.append(f"失败 {len(failed_names)} 项（{', '.join(failed_names)}）")
     return "工具执行：" + " · ".join(parts) if parts else ""

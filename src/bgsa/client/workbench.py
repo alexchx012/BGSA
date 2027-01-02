@@ -101,13 +101,14 @@ class ProjectWorkspace:
         self._save_local_state()
         return self.subject
 
-    def clear_subject_drafts(self, subject_id: str) -> None:
-        """Remove all stored encrypted drafts for the specified subject identifier."""
+    def clear_subject_drafts(self, subject_id: str) -> bool:
+        """Clear subject drafts and report whether the result reached persistent storage."""
         subject_state = self.local_state_store.load_subject(subject_id)
         subject_state["drafts"] = {}
         self.local_state_store.save_subject(subject_id, subject_state)
         if self.subject and self.subject["subject_id"] == subject_id:
             self.local_state["drafts"] = {}
+        return not getattr(self.local_state_store, "using_memory_fallback", False)
 
     def _start_and_switch_session(
         self, nickname: str | None = None, access_key: str | None = None
@@ -472,7 +473,7 @@ class ProjectWorkspace:
         )
         self.refresh_projects()
         self.list_changes()
-        self.clear_draft(project_id)
+        self.clear_project_metadata_draft(project_id)
         return self.current_project
 
     def reload_current_project(self) -> dict[str, Any] | None:
@@ -529,7 +530,27 @@ class ProjectWorkspace:
             project_id = self.current_project["project_id"]
         if project_id is None:
             return {}
-        return deepcopy(self.local_state.get("drafts", {}).get(project_id, {}))
+        draft = deepcopy(self.local_state.get("drafts", {}).get(project_id, {}))
+        project = self.current_project
+        if draft and project and project_id == project["project_id"]:
+            saved = {
+                "name": project["name"],
+                "brief": project.get("content", {}).get("brief", ""),
+                "chat_message": "",
+                "production_set_count": str(self.bom["production_set_count"]),
+            }
+            return {key: value for key, value in draft.items() if key not in saved or value != saved[key]}
+        return draft
+
+    def clear_project_metadata_draft(self, project_id: str) -> None:
+        """Keep unrelated chat, count and component edits when submitting project details."""
+        draft = self.draft_for(project_id)
+        draft.pop("name", None)
+        draft.pop("brief", None)
+        if draft:
+            self.save_draft(project_id, draft)
+        else:
+            self.clear_draft(project_id)
 
     def clear_draft(self, project_id: str) -> None:
         self.local_state.get("drafts", {}).pop(project_id, None)

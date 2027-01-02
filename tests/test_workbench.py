@@ -1,4 +1,5 @@
 import os
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -9,7 +10,12 @@ from PySide6.QtWidgets import QApplication
 
 import bgsa.client.window as window_module
 from bgsa.client.api import BgsaApiClient
-from bgsa.client.credentials import DpapiCredentialStore
+from bgsa.client.credentials import (
+    CredentialStoreWithMemoryFallback,
+    DpapiCredentialStore,
+    _write_bytes_atomically,
+)
+from bgsa.client.local_state import InMemoryLocalStateStore, LocalStateStoreWithMemoryFallback
 from bgsa.client.workbench import ProjectWorkspace
 from bgsa.server.app import create_app
 from bgsa.client.window import WorkbenchWindow
@@ -27,6 +33,43 @@ class MemoryCredentialStore:
 
     def clear(self):
         self.token = None
+
+
+class PermissionDeniedLocalStateStore(InMemoryLocalStateStore):
+    def __init__(self, denied_path):
+        super().__init__()
+        self.denied_path = denied_path
+
+    def set_active_subject_id(self, subject_id):
+        raise PermissionError(13, "Permission denied", self.denied_path)
+
+
+class PermissionDeniedCredentialStore:
+    def __init__(self, denied_path):
+        self.denied_path = denied_path
+
+    def load(self):
+        return None
+
+    def save(self, _token):
+        raise PermissionError(13, "Permission denied", self.denied_path)
+
+    def clear(self):
+        raise PermissionError(13, "Permission denied", self.denied_path)
+
+
+def test_concurrent_local_state_writes_use_distinct_temporary_files(tmp_path):
+    target = tmp_path / "active-subject.dpapi"
+    values = [f"subject-{index}".encode("utf-8") for index in range(20)]
+
+    def write_value(value):
+        _write_bytes_atomically(target, value)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        list(executor.map(write_value, values))
+
+    assert target.read_bytes() in values
+    assert list(tmp_path.glob(".active-subject.dpapi.*.tmp")) == []
 
 
 def prepare_quota_session(client, credentials, project_limit=2):
@@ -107,6 +150,57 @@ def test_workbench_starts_creates_switches_and_reopens_projects(tmp_path):
         first["project_id"],
         second["project_id"],
     }
+
+
+def test_workspace_opens_with_memory_stores_when_dpapi_writes_are_denied(tmp_path):
+    app = create_app(f"sqlite:///{tmp_path / 'local-state-permission.db'}", trial_mode=True)
+    denied_credential_path = r"C:\Users\SNight\AppData\Local\BGSA\subject.dpapi.tmp"
+    denied_path = r"C:\Users\SNight\AppData\Local\BGSA\local-state\active-subject.dpapi.tmp"
+    credentials = CredentialStoreWithMemoryFallback(
+        PermissionDeniedCredentialStore(denied_credential_path)
+    )
+    local_state = LocalStateStoreWithMemoryFallback(
+        PermissionDeniedLocalStateStore(denied_path)
+    )
+
+    with TestClient(app) as transport:
+        workspace = ProjectWorkspace(
+            BgsaApiClient("http://testserver", transport), credentials, local_state
+        )
+
+        workspace.open("Milo")
+
+        assert workspace.subject is not None
+        assert workspace.offline is False
+        assert credentials.using_memory_fallback is True
+        assert credentials.permission_error.filename == denied_credential_path
+        assert credentials.load() == workspace.api.access_token
+        assert local_state.using_memory_fallback is True
+        assert local_state.permission_error.filename == denied_path
+        assert local_state.active_subject_id() == workspace.subject["subject_id"]
+
+        project = workspace.create_project("Fallback game", "Server-backed configuration")
+        workspace.update_production_set_count(25)
+        workspace.create_component(
+            {
+                "category": "card",
+                "name": "Character deck",
+                "quantity_per_set": 12,
+                "quantity_unit": "piece",
+                "specifications": {"size": "standard", "material": "paper"},
+                "unpriced_attributes": {},
+            }
+        )
+
+        server_bom = workspace.api.get_bom(project["project_id"])
+        assert server_bom["production_set_count"] == 25
+        assert server_bom["items"][0]["name"] == "Character deck"
+        assert workspace.clear_subject_drafts(workspace.subject["subject_id"]) is False
+        with pytest.raises(PermissionError, match="Permission denied"):
+            local_state.clear_subject(workspace.subject["subject_id"])
+        with pytest.raises(PermissionError, match="Permission denied"):
+            credentials.clear()
+        assert credentials.load() is None
 
 
 def test_creating_and_selecting_a_project_fetches_changes_once_per_refresh(tmp_path):
